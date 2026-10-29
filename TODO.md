@@ -11,9 +11,10 @@
   the app may set the time again once it reaches the robot.  NTP does
   not help: the clock is right, the offset is not.  It was still UTC+1
   on 2026-10-22, weeks after the egress was opened again, and the
-  phone's zone is not UTC+1 either.  So either the robot ignores DST or
-  it holds a fixed UTC+1; either way the skew should be 0 from
-  2026-10-25 until 2027-03-28.
+  phone's zone is not UTC+1 either.  On 2026-10-29, after DST ended,
+  the skew was 0 as predicted: the robot ignores DST or holds a fixed
+  UTC+1, and the house timezone is fine.  Fix the offset before
+  2027-03-28, when the skew returns.
 * **Dry mop**, even at water 3: a mop run after 09:00 tells DND from
   hardware (pump, filter, pads; `rag_time` reads 0).
 * **The app shows the robot offline** since the egress was closed, and
