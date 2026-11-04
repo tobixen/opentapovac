@@ -1248,6 +1248,177 @@ async def test_carry_runs_poll_faster(config, events):
     await engine.stop()
 
 
+async def _paused_for_a_carry(config, events, statuses=(16, 1, 1, 4, 7), **kw):
+    """A carry-out question open, the robot paused for it."""
+    robot = FakeRobot(statuses, **kw)
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: PAUSE in robot.sent)
+    return engine, robot, job
+
+
+async def test_home_during_a_carry_question_resumes_first(config, events):
+    """Whether a paused robot takes setSwitchCharge is untested, so it isn't left to."""
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    await engine.home()
+    assert job.state == "stopped"
+    assert robot.sent[-2:] == [RESUME, ("setSwitchCharge", {"switch_charge": True})]
+    assert any("not carried: resumed" in r["msg"] for r in events.recent())
+
+
+async def test_home_while_the_carry_pause_is_being_sent_resumes_first(config, events):
+    """The robot may have taken the pause before its reply is in."""
+    sending = asyncio.Event()
+
+    class SlowPause(FakeRobot):
+        async def _raw(self, method, params):
+            result = await super()._raw(method, params)
+            if (method, params) == PAUSE:
+                sending.set()
+                await asyncio.Event().wait()  # the reply never comes
+            return result
+
+    robot = SlowPause([16, 1, 1, 4, 7])
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    await engine.submit(JobRequest(rooms=["outer hall"]))
+    await sending.wait()
+    await engine.home()
+    assert robot.sent[-2:] == [RESUME, ("setSwitchCharge", {"switch_charge": True})]
+
+
+async def test_goto_during_a_carry_question_resumes_first(config, events):
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    await engine.goto((300, 200))
+    assert job.state == "stopped"
+    assert robot.sent[-2:] == [RESUME, ("gotoPoint", {"switch": True, "point": [300, 200]})]
+
+
+async def test_stop_during_a_carry_question_does_not_resume(config, events):
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    await engine.stop()
+    assert job.state == "stopped"
+    assert RESUME not in robot.sent
+    assert robot.sent[-1] == ("runCleanTask", STOP)
+
+
+async def test_skip_does_not_resume(config, events):
+    robot = FakeRobot([16, 1], map_data=make_map(real_vac_coor=IN_ROOM_6))
+    engine, _ = make_engine(carry_config(config, carry_in=True), events, robot)
+    job = await carry_in_job(engine, robot)
+    await until(lambda: PAUSE in robot.sent)
+    engine.answer(job.id, "skip")
+    robot.statuses = [vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert RESUME not in robot.sent
+
+
+async def test_job_failing_during_a_carry_question_resumes(config, events, monkeypatch):
+    engine, robot, job = await _paused_for_a_carry(config, events)
+
+    async def broken(_job):
+        raise RobotError("gone")
+
+    monkeypatch.setattr(engine, "_poll_track", broken)
+    await engine.wait()
+    assert job.state == "failed"
+    assert robot.sent[-1] == RESUME
+
+
+async def test_skip_whose_stop_fails_alerts(config, events):
+    """The robot is left paused in an unfinished run: "job failed" alone doesn't say so."""
+    robot = Flaky([16, 1])
+    engine, _ = make_engine(carry_config(config, carry_in=True), events, robot)
+    job = await carry_in_job(engine, robot)
+    await until(lambda: PAUSE in robot.sent)
+    robot.flaky["runCleanTask"] = 1
+    engine.answer(job.id, "skip")
+    await engine.wait()
+    assert job.state == "failed"
+    assert RESUME not in robot.sent
+    [rec] = [r for r in events.recent() if r["code"] == "stop_failed"]
+    assert rec["level"] == "alert"
+    assert "paused" in rec["msg"]
+
+
+async def test_home_again_while_the_resume_is_being_sent_waits_for_it(config, events):
+    """A second cancel would end the resume the first one waits for, and Home would reach a paused robot."""
+    sending, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowResume(FakeRobot):
+        async def _raw(self, method, params):
+            if (method, params) == RESUME:
+                sending.set()
+                await gate.wait()
+            return await super()._raw(method, params)
+
+    robot = SlowResume([16, 1, 1, 4, 7])
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: PAUSE in robot.sent)
+    first = asyncio.create_task(engine.home())
+    await sending.wait()
+    second = asyncio.create_task(engine.home())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    gate.set()
+    await asyncio.gather(first, second)
+    home = ("setSwitchCharge", {"switch_charge": True})
+    assert robot.sent[-3:] == [RESUME, home, home]
+
+
+async def test_failed_position_check_during_a_carry_question_does_not_resume(config, events):
+    """The check sends a stop; a resume after it must not undo that."""
+    config.carry_poll_interval = config.poll_interval  # the position check's timing, at the old pace
+    robot = FakeRobot([16, 1], map_data=make_map(real_vac_coor=[250, 250, 0]))
+    engine, _ = make_engine(carry_config(config, carry_in=True, carry_out=True), events, robot)
+    job = await carry_in_job(engine, robot)
+    await until(lambda: PAUSE in robot.sent)
+    robot.statuses = [vac(4), vac(1)]  # the carry-out question; its pause doesn't show
+    engine.answer(job.id, "done")
+    await engine.wait()
+    assert job.state == "failed"
+    assert "thinks it is in" in job.message
+    assert robot.sent[-1] == ("runCleanTask", STOP)
+    assert robot.sent.count(RESUME) == 1  # the answer's, before the second question
+
+
+async def test_home_after_being_carried_onto_the_base_does_not_resume(config, events):
+    """A resume could take it off the base again."""
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    robot.statuses = [vac(5), vac(5), vac(5)]
+    await until(lambda: len(robot.statuses) == 1)  # seen there, and the question still open
+    assert job.question is not None
+    await engine.home()
+    assert RESUME not in robot.sent
+    assert robot.sent[-1] == ("setSwitchCharge", {"switch_charge": True})
+
+
+async def test_run_over_on_the_base_with_a_question_open_does_not_resume(config, events):
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    robot.statuses = [vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert RESUME not in robot.sent
+
+
+async def test_resume_failing_when_the_job_ends_alerts_and_home_still_goes(config, events):
+    class NoResume(FakeRobot):
+        async def _raw(self, method, params):
+            if method == "setRobotPause" and params == {"pause": False}:
+                raise RobotError("no")
+            return await super()._raw(method, params)
+
+    robot = NoResume([16, 1, 1, 4, 7])
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: PAUSE in robot.sent)
+    await engine.home()
+    assert job.state == "stopped"
+    assert robot.sent[-1] == ("setSwitchCharge", {"switch_charge": True})
+    assert [r["level"] for r in events.recent() if r["code"] == "resume_failed"] == ["alert"]
+
+
 async def test_pause_and_resume_commands(config, events):
     robot = FakeRobot()
     engine, _ = make_engine(config, events, robot)

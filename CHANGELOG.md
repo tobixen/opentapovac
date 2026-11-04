@@ -24,6 +24,10 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 
 ### Fixed
 
+* A robot paused for a carry no longer stays paused when the job ends
+  without one (Home, goto, an error): it is resumed first, unless the job
+  ended with a stop, a skip or a failed position check, or the robot was
+  last seen on the base.
 * The web page's Stop and "Return to dock" buttons show that a press
   landed ("Stopping…", "Sending home…") and take no more presses until
   the daemon replies, and a stop pressed while one is on its way is not

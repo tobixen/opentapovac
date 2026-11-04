@@ -131,6 +131,8 @@ class Engine:
         #: or paused out of it until carried ("paused", "lifted")
         self._homing: str | None = None
         self._dock_room_warned = False
+        #: paused by the job being followed, for a carry, and not resumed yet
+        self._carry_paused = False
         self._submit_lock = asyncio.Lock()
         #: the stop on its way to the robot, which later stops wait for
         self._stopping: asyncio.Future | None = None
@@ -653,25 +655,37 @@ class Engine:
         self._emit("info", f"answered: {choice}", "answered", job, by)
         fut.set_result(choice)
 
-    async def _carry_pause(self, job: Job) -> bool:
-        """Pause for a carry, so the run isn't given up at the doorstep; True if the robot took the command."""
+    async def _carry_pause(self, job: Job) -> None:
+        """Pause for a carry, so the run isn't given up at the doorstep."""
+        self._carry_paused = True  # before the reply: a job ended while waiting for it must resume the robot
         try:
             await self.robot.send("setRobotPause", PAUSE)
         except RobotError as e:
+            self._carry_paused = False
             self._emit("warn", f"could not pause it for the carry: {e}", "pause_failed", job)
-            return False
+            return
         self._emit("info", "paused until it is carried", "pause", job)
-        return True
 
-    async def _carry_resume(self, job: Job) -> float | None:
+    async def _carry_resume(self, job: Job, why: str = "carried") -> float | None:
         """Resume after a carry; the time, to check that it goes on."""
+        self._carry_paused = False
         try:
             await self.robot.send("setRobotPause", RESUME)
         except RobotError as e:
-            self._emit("alert", f"could not resume it after the carry: {e} — press its button", "resume_failed", job)
+            self._emit("alert", f"{why}: could not resume it: {e} — press its button", "resume_failed", job)
             return None
-        self._emit("info", "carried: resumed", "resume", job)
+        self._emit("info", f"{why}: resumed", "resume", job)
         return self.clock()
+
+    async def _stop_run(self, job: Job) -> None:
+        """Stop the robot's run, not to be resumed; an alert if it doesn't take the stop, as the job then fails."""
+        paused, self._carry_paused = self._carry_paused, False
+        try:
+            await self.robot.send("runCleanTask", STOP)
+        except RobotError as e:
+            state = "still paused in its run" if paused else "still going"
+            self._emit("alert", f"could not stop it: {e} — it may be {state}, press Stop", "stop_failed", job)
+            raise
 
     async def _verify_position(self, job: Job, room: Room) -> None:
         """After a carry-in: is the robot where it was put?  Wrong = stop, before it cleans by a wrong map."""
@@ -689,7 +703,7 @@ class Engine:
             self._emit("warn", f"could not check the position ({xy}); is it in {room.label}?", "position_unknown", job)
             return
         where = ", ".join(sorted(self.rooms.label_of(r) for r in near))
-        await self.robot.send("runCleanTask", STOP)
+        await self._stop_run(job)
         raise JobFailed(f"the robot thinks it is in {where}, not {room.label} — stopped; check it in the app")
 
     async def _preflight(self, job: Job) -> None:
@@ -844,7 +858,7 @@ class Engine:
         lost_told = False
         relocated = False
         carry = run.carry_in or run.carry_out
-        paused = False  # by us, for a carry
+        o: Observation | None = None
         resumed_at: float | None = None  # and resumed: it should go on
         interval = self.config.carry_poll_interval if carry else self.config.poll_interval
         try:
@@ -855,12 +869,12 @@ class Engine:
                     self._unpose(job)
                     posed = None
                     if choice == "skip":
-                        await self.robot.send("runCleanTask", STOP)
+                        await self._stop_run(job)
                         self._emit("warn", f"skipped {room.label}: stop sent", "skipped", job)
                         return []
                     m.answer(choice)
-                    if paused:
-                        paused, resumed_at = False, await self._carry_resume(job)
+                    if self._carry_paused:
+                        resumed_at = await self._carry_resume(job)
                 probe = self.clock() - probed_at >= self.config.progress_interval
                 try:
                     o = await self._observe(probe, mop_when_cleaning=True)
@@ -902,13 +916,13 @@ class Engine:
                 if m.ask is not posed:  # a new question, or the monitor saw the old one done
                     if posed is not None:
                         self._unpose(job)
-                        if paused and m.ask is None:  # seen carried: lifted and put down
-                            paused, resumed_at = False, await self._carry_resume(job)
+                        if self._carry_paused and m.ask is None:  # seen carried: lifted and put down
+                            resumed_at = await self._carry_resume(job)
                     if m.ask is not None:
                         self._pose(job, m.ask)
                         posed_at, told = self.clock(), False
-                        if self.config.pause_for_carry and not paused:
-                            paused = await self._carry_pause(job)
+                        if self.config.pause_for_carry and not self._carry_paused:
+                            await self._carry_pause(job)
                     posed = m.ask
                 elif posed is not None and not told and self.clock() - posed_at > self.config.human_wait_timeout:
                     told = True
@@ -926,6 +940,10 @@ class Engine:
         finally:
             if posed is not None:
                 self._unpose(job)
+            if self._carry_paused:  # ended by Home, goto or an error; on the base, a resume could take it off again
+                self._carry_paused = False
+                if o is None or o.status not in AT_BASE:
+                    await self._carry_resume(job, "job ended, not carried")
 
     # --- direct commands ---
 
@@ -934,7 +952,8 @@ class Engine:
 
         A stop while one is on its way to the robot ends any job started meanwhile, then waits for
         that one, sending and logging nothing more."""
-        await self._end_job()
+        self._carry_paused = False  # stopped, not to be resumed
+        await self._end_job(cut=True)
         if self._stopping is None or self._stopping.done():
             self._stopping = asyncio.ensure_future(self._send_stop(by))
             self._stopping.add_done_callback(self._stop_sent)
@@ -951,11 +970,16 @@ class Engine:
         self._commanded_at = self.clock()
         self._emit("warn", "stop sent", "stop", by=by)
 
-    async def _end_job(self) -> None:
-        """Cancel the current job, if any, the guide home and the wait for a carry; the robot is left as it is."""
+    async def _end_job(self, cut: bool = False) -> None:
+        """Cancel the current job, if any, the guide home and the wait for a carry.
+
+        The robot is left as it is, except that one paused for a carry is resumed (see `_follow`),
+        unless the caller cleared `_carry_paused` first, as `stop` does.  A job already ending is
+        waited for, not cancelled again: that would end the resume.  `cut`: cancel it all the same."""
         self._guide = self._homing = None
         if self._task is not None and not self._task.done():
-            self._task.cancel()
+            if cut or not self._task.cancelling():
+                self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
         if self.job is not None and self.job.active:  # cancelled before it got going

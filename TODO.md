@@ -45,11 +45,10 @@
 
 ## From the pre-release review (2026-09-28)
 
-* **A robot paused for a carry stays paused** if the job ends any other
-  way than an answer or being carried (Home, goto, a failed position
-  check, an error): `_follow`'s `finally` doesn't resume it, and whether
-  `setSwitchCharge` works on a paused robot is untested.  Resume in
-  `finally` unless stopped, with a test for Home during a carry question.
+* **Home or goto during a carry question is untried on the robot:** it is
+  resumed first and sent on right after.  Whether it takes the resume if
+  lifted (err 4), and whether an error's resume runs it into the doorstep
+  it was paused at, is unknown.
 * **Pause and queue gaps:** no test for `pause_failed`; a manual
   pause/resume during a carry doesn't update the engine's `paused` flag;
   the old job's tail track (mop wash) isn't recorded against it when a
