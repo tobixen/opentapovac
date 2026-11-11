@@ -136,7 +136,9 @@ Rules, all from config:
 Human waits have a timeout (config).  On timeout the job is left paused
 and a notification says so; it never proceeds on its own.  A job ended
 while waiting (Home, goto, an error) resumes the robot first, as a pause
-would otherwise outlive the job; not after a stop, or on the base.
+would otherwise outlive the job.  It stays paused when the job ended
+with a stop, a skip or a failed position check, and when the robot was
+last seen on the base, where a resume could take it off again.
 
 ## 4. Monitor and recovery
 
