@@ -202,8 +202,7 @@ The daemon must reach 10.47.128.10:4433.  Options:
 
 Lean: develop on the laptop; deploy on the NixOS server (NixOS module in the
 repo, nice for open source) with the router as a WireGuard *client* of
-that server.  The router branch `wireguard-insecure-wlan` currently makes
-the router the server; that changes.  Robot traffic then leaves the house,
+that server.  Robot traffic then leaves the house,
 encrypted; the robot itself is still only reachable on tcp/4433 from the
 tunnel.
 
@@ -253,9 +252,9 @@ spec still gate the features that depend on them.
 3. Web UI, map image.
 4. Home rules: ordering, carry-rooms, position check.
 5. Recovery with waypoints (done: `home_route`, 2026-09-28).
-6. Notifications, deployment (NixOS module / puppet), router WireGuard
-   as client.  The NixOS module is done and the daemon runs on a NixOS
-   server (by 2026-09-28); notifications and WireGuard are not.
+6. Notifications, deployment (NixOS module / puppet).  The NixOS module
+   is done and the daemon runs on a NixOS server (by 2026-09-28);
+   notifications are not.
 
 State 2026-09-26: 1–4 are written and tested against a scripted robot and
 the recorded 2026-09-24 evening log; read-only calls (status, rooms, map)
