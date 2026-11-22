@@ -700,6 +700,79 @@ async def test_progress_names_the_room(config, events):
     assert " in " in [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
 
 
+async def test_progress_gives_the_position(config, events):
+    # the track (100, 100) and real_vac_coor agree on the room: only the point is added
+    robot = FakeRobot([16, 1, 1, 1, 1, 4, 16], map_data=make_map(real_vac_coor=[150, 250, 90]))
+    robot.path = (7, [(1, 0), (100, 100)])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert job.state == "done", job.message
+    line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
+    assert "at (150, 250)" in line, line
+    assert line.count(" in ") == 1, line
+
+
+async def test_progress_names_the_room_of_the_position_when_the_track_disagrees(config, events):
+    # planner or position?  The track says room 1, real_vac_coor room 6
+    robot = FakeRobot([16, 1, 1, 1, 1, 4, 16], map_data=make_map(real_vac_coor=IN_ROOM_6))
+    robot.path = (7, [(1, 0), (100, 100)])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert job.state == "done", job.message
+    line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
+    assert f"at (750, 250) in {engine.rooms.label_of(6)}" in line, line
+
+
+async def test_progress_leaves_out_a_position_of_zero(config, events):
+    robot = FakeRobot([1])  # real_vac_coor [0, 0, 0], as when docked
+    engine, _ = make_engine(config, events, robot)
+    await engine.watch_step()
+    line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
+    assert " at (" not in line, line
+
+
+async def test_progress_without_the_map_data(config, events):
+    robot = FakeRobot([1], fail={"getMapData": "timeout"})
+    engine, _ = make_engine(config, events, robot)
+    await engine.watch_step()
+    line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
+    assert line.startswith("20 %, 5 min, 3 m²"), line
+    assert " at (" not in line, line
+
+
+async def test_progress_without_the_position_once_the_map_has_loaded(config, events):
+    class MapOnce(FakeRobot):
+        maps = 0
+
+        async def _raw(self, method, params):
+            if method == "getMapData":
+                self.maps += 1
+                if self.maps > 1:  # the job's own load works, the probes' fetches fail
+                    raise RobotError("timeout")
+            return await super()._raw(method, params)
+
+    robot = MapOnce([16, 1, 1, 1, 1, 4, 16], map_data=make_map(real_vac_coor=IN_ROOM_6))
+    robot.path = (7, [(1, 0), (100, 100)])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert job.state == "done", job.message
+    line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
+    assert robot.maps > 1
+    assert f"in {engine.rooms.label_of(1)}" in line, line
+    assert " at (" not in line, line
+
+
+async def test_progress_names_both_rooms_of_a_position_on_a_border(config, events):
+    robot = FakeRobot([16, 1, 1, 1, 1, 4, 16], map_data=make_map(real_vac_coor=[500, 250, 0]))
+    robot.path = (7, [(1, 0), (100, 100)])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert job.state == "done", job.message
+    line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
+    both = " / ".join(sorted(engine.rooms.label_of(r) for r in (1, 6)))
+    assert f"at (500, 250) in {both}" in line, line
+
+
 async def test_a_corrupt_map_costs_only_the_room_name(config, events):
     robot = FakeRobot([16, 1, 1, 1, 1, 4, 16])
     robot.path = (7, [(1, 0), (100, 100)])

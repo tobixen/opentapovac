@@ -112,10 +112,14 @@
 
 ## From the 2026-09-26 evening runs (field-notes.md)
 
-* **Planner or position?**  Log `real_vac_coor` with the progress line and
-  compare with what a human sees: a wrong position means mislocalization
+* **Planner or position?**  The progress line now logs `real_vac_coor`
+  (and its room when the track's differs); compare it with what a human
+  sees on the next lost run: a wrong position means mislocalization
   (relocation watchdog, design.md §4, gets priority); a right position and
   a wrong route means the firmware planner.
+  The position costs a whole `getMapData` reply a minute, inline in the
+  poll loop (30 s timeout): time it on the robot, and probe the position
+  less often if it is slow.
 * **Skipped vacuum pass** (22:18): find out why.  Try `support_continue:
   false`, or a stop before the run, and see if it vacuums.  (`getMopState`
   is now read on every poll while cleaning, so a short vacuum pass is no

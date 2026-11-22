@@ -59,12 +59,14 @@ class Observation:
     mapping: bool | None = None
     #: `getCleanStatus.recharge_status` 1: it wants the dock (mop wash, battery, end of run)
     recharging: bool | None = None
-    # probed once a minute, None otherwise: `getMopState`, `getCleanInfo`, battery
+    # probed once a minute, None otherwise: `getMopState`, `getCleanInfo`, battery, `getMapData`
     mop: bool | None = None
     percent: int | None = None
     clean_time: int | None = None
     clean_area: int | None = None
     battery: int | None = None
+    #: `real_vac_coor` (mm); None also when it reads (0, 0), as while docked
+    xy: tuple[int, int] | None = None
 
     @classmethod
     def from_replies(cls, t: float, vac: dict[str, Any], clean: dict[str, Any] | None = None) -> Observation:

@@ -748,6 +748,10 @@ class Engine:
             extra["mop"] = (await self.robot.mop_state()).get("mop_state")
         with contextlib.suppress(Exception):
             extra["battery"] = (await self.robot.battery()).get("battery_percentage")
+        with contextlib.suppress(Exception):  # planner or position?  Compared with the track's room
+            x, y = (await self.robot.map_data((self._map or {}).get("map_id")))["real_vac_coor"][:2]
+            if x or y:
+                extra["xy"] = (x, y)
         return dataclasses.replace(o, **extra)
 
     async def _load_map(self) -> None:
@@ -758,7 +762,10 @@ class Engine:
 
     def _room_now(self) -> str | None:
         """The room of the last track point, if there is a track and a map."""
-        return " / ".join(sorted(self.rooms.label_of(r) for r in self._room_ids_now())) or None
+        return self._labels(self._room_ids_now())
+
+    def _labels(self, ids: set[int] | None) -> str | None:
+        return " / ".join(sorted(self.rooms.label_of(r) for r in ids or ())) or None
 
     def _emit_position(self, job: Job | None) -> None:
         """Where the robot is after a relocation: the room and the point of its newest track point."""
@@ -781,6 +788,12 @@ class Engine:
         room = self._room_now()
         if room:
             parts.append(f"in {room}")
+        if o.xy is not None:
+            at = f"at ({o.xy[0]}, {o.xy[1]})"
+            there = self._labels(self._rooms_at(o.xy, 100)) if self._map else None
+            if there and there != room:
+                at += f" in {there}"
+            parts.append(at)
         if o.battery is not None:
             parts.append(f"battery {o.battery} %")
         self._emit("info", ", ".join(parts), "progress", job)

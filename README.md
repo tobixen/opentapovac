@@ -122,7 +122,8 @@ another runs is queued and runs in turn; Stop, or a job that fails or is
 stopped, drops the queue.
 
 While the robot works, a progress line comes every minute (percent done,
-vacuuming or mopping, room, battery), with a warning when a vacuum pass
+vacuuming or mopping, room, the position the robot reports with its room
+when that differs, battery), with a warning when a vacuum pass
 is skipped or the robot makes no progress for five minutes.  After a
 relocation, a "position found" line says which room the robot now
 thinks it is in.

@@ -17,6 +17,10 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   and its quiet hours (do-not-disturb) in the house's time, with the time
   until they start or end, and a run starting inside the quiet hours
   warns: the robot is then likely silent and does not empty the bin.
+* The progress line gives the position the robot reports
+  (`real_vac_coor`), and its room when that is not the track's: a wrong
+  position points at mislocalization, a right one and a wrong route at
+  the robot's own planner.
 
 ### Fixed
 
