@@ -49,14 +49,6 @@
   resumed first and sent on right after.  Whether it takes the resume if
   lifted (err 4), and whether an error's resume runs it into the doorstep
   it was paused at, is unknown.
-* **Pause and queue gaps:** no test for `pause_failed`; a manual
-  pause/resume during a carry doesn't update the engine's `paused` flag;
-  the old job's tail track (mop wash) isn't recorded against it when a
-  queued job starts at once; `Engine.wait()` can raise `CancelledError`
-  from `asyncio.shield` if a queued job was cancelled before it started.
-  Missing tests: Home/goto dropping the queue, a queued job after "no" to
-  a redo question, and `test_position_found_after_a_relocation` pins the
-  poll count.
 
 ## Monitor and engine, from the first real run (2026-09-26, field-notes.md)
 

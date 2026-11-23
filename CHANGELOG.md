@@ -28,6 +28,13 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   without one (Home, goto, an error): it is resumed first, unless the job
   ended with a stop, a skip or a failed position check, or the robot was
   last seen on the base.
+* A pause or resume sent by hand during a carry question counts as the
+  carry's: a robot paused by hand is resumed once it is carried, and one
+  resumed by hand is not sent another resume.
+* A job queued behind another records the robot's last moves after that
+  one ended (a mop wash, say) in the earlier job's track, not its own.
+* Waiting for a job that was stopped before it got going no longer
+  raises an error.
 * The web page's Stop and "Return to dock" buttons show that a press
   landed ("Stopping…", "Sending home…") and take no more presses until
   the daemon replies, and a stop pressed while one is on its way is not

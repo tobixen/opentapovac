@@ -338,6 +338,8 @@ Where the build differs from the text above:
   answered or it is seen lifted and put down.  If it is still paused or
   in standby a minute after the resume, an alert says to press its
   button (resume from standby with err 4 did nothing on 2026-09-26).
+  A pause sent by hand while a carry question is open counts as this
+  one, and so does a resume by hand: the engine doesn't resume it again.
   Carry runs are polled every `carry_poll_interval` (5 s), to pause it
   before it gives up.  The engine keeps watching the robot while a
   question is open (standby then doesn't count as giving up).  A carry-in run is sent from the dock like

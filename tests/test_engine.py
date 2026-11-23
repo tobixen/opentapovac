@@ -123,6 +123,69 @@ async def test_queue_dropped_when_a_job_fails(config, events):
     assert "queue_dropped" in [r["code"] for r in events.recent()]
 
 
+@pytest.mark.parametrize("command", ["home", "goto"])
+async def test_home_and_goto_drop_the_queue(config, events, command):
+    """A human steers now: what was queued behind the job is not started."""
+    robot = FakeRobot([16, 1])  # never finishes
+    engine, _ = make_engine(config, events, robot)
+    first = await engine.submit(JobRequest(rooms=["kitchen"]))
+    await until(lambda: any(m == "runCleanTask" for m, _ in robot.sent))
+    second = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await (engine.home() if command == "home" else engine.goto((300, 200)))
+    assert (first.state, second.state) == ("stopped", "stopped")
+    assert "not started" in second.message
+    assert (await engine.status())["queue"] == []
+    assert "queue_dropped" in [r["code"] for r in events.recent()]
+    assert len([p for m, p in robot.sent if m == "runCleanTask" and p.get("clean_on")]) == 1
+
+
+async def test_queued_job_starts_after_no_to_a_redo_question(config, events):
+    """ "no" is an answer, not a human stepping in: the job is done, and the next one goes."""
+    robot = forgetful([*LOST_DOCK, 16, 1, 4, 16], percent=20)
+    engine, _ = make_engine(config, events, robot)
+    first = await engine.submit(JobRequest(rooms=["outer hall"], mode="vac"))
+    second = await engine.submit(JobRequest(rooms=["kitchen"], mode="vac"))
+    await until(lambda: first.question is not None)
+    assert first.question.code == "redo"
+    engine.answer(first.id, "no")
+    await engine.wait()
+    assert (first.state, second.state) == ("done", "done")
+    assert [p["area_list"][0]["id"] for p in _sends(robot)] == [6, 1]
+
+
+async def test_wait_for_a_job_stopped_before_it_got_going(config, events):
+    engine, _ = make_engine(config, events, FakeRobot([16, 1]))
+    job = await engine.submit(JobRequest(rooms=["kitchen"]))  # its task has not run yet
+    waiter = asyncio.ensure_future(engine.wait())
+    await engine.stop()
+    assert await waiter is job
+    assert job.state == "stopped"
+
+
+async def test_the_tail_of_a_job_is_recorded_with_it_when_a_queued_job_starts(config, events):
+    """Done at the base, the robot may still be busy (a mop wash): the next job waits, and records that tail
+    with the job it belongs to."""
+    robot = FakeRobot([16, 1, 1, 4, 16, 19, 19, 19, 19, 16, 1, 4, 16])
+    tail = []
+
+    def path():
+        if len(_sends(robot)) < 2:
+            return 7, [(1, 0), (100, 100), *tail]
+        return 8, [(1, 0), (500, 500)]
+
+    robot.path = path
+    engine, _ = make_engine(config, events, robot)
+    first = await engine.submit(JobRequest(rooms=["kitchen"], mode="vac"))
+    second = await engine.submit(JobRequest(rooms=["outer hall"], mode="vac"))
+    await until(lambda: first.state == "done")
+    tail.append((104, 100))
+    await engine.wait()
+    assert second.state == "done", second.message
+    tracks = config.state_dir / "tracks"
+    assert Track.load(tracks / f"{first.id}.json").points() == [[(100, 100), (104, 100)]]
+    assert Track.load(tracks / f"{second.id}.json").points() == [[(500, 500)]]
+
+
 async def test_rooms_fetched_when_cache_empty(config, events):
     engine, _ = make_engine(config, events, FakeRobot(A_RUN), rooms=False)
     job = await engine.run(JobRequest(rooms=["kitchen"]))
@@ -1166,27 +1229,21 @@ def test_watcher_looks_more_often_while_guiding(config, events):
 
 
 async def test_position_found_after_a_relocation(config, events):
+    """Relocating from the run's first look until the monitor says so; it moves on once it says it is done."""
     robot = FakeRobot([16, 1, 1, 1, 1, 4, 16])
-    looks = iter(range(1000))
-    robot.relocating = lambda: 2 <= next(looks) < 4  # the 2nd and 3rd poll of the run
-    moved = []
-    robot.path = lambda: (7, [(1, 0), (200, 200), *moved])
     engine, _ = make_engine(config, events, robot)
 
-    def relocated():
-        codes = [r["code"] for r in events.recent()]
-        if "relocated" in codes and not moved:
-            moved.append((700, 200))  # it moves on, in room 6
-        return codes
+    def codes():
+        return [r["code"] for r in events.recent()]
 
-    job = await engine.submit(JobRequest(rooms=["outer hall"], mode="vac"))
-    await until(lambda: "relocated" in relocated())
-    await engine.wait()
+    robot.relocating = lambda: bool(_sends(robot)) and "relocating" not in codes()
+    moved = [(700, 200)]  # in room 6
+    robot.path = lambda: (7, [(1, 0), (200, 200), *(moved if "relocated" in codes() else [])])
+    job = await engine.run(JobRequest(rooms=["outer hall"], mode="vac"))
     assert job.state == "done", job.message
     [rec] = [r for r in events.recent() if r["code"] == "position"]
     assert rec["msg"].startswith("position found: in outer hall")
-    codes = [r["code"] for r in events.recent()]
-    assert codes.index("relocated") < codes.index("position")
+    assert codes().index("relocated") < codes().index("position")
 
 
 PAUSE, RESUME = ("setRobotPause", {"pause": True}), ("setRobotPause", {"pause": False})
@@ -1417,6 +1474,103 @@ async def test_resume_failing_when_the_job_ends_alerts_and_home_still_goes(confi
     assert job.state == "stopped"
     assert robot.sent[-1] == ("setSwitchCharge", {"switch_charge": True})
     assert [r["level"] for r in events.recent() if r["code"] == "resume_failed"] == ["alert"]
+
+
+async def test_pause_failing_for_a_carry_warns_and_is_not_resumed(config, events):
+    robot = FakeRobot([16, 1, 1, 4], fail={"setRobotPause": "-40210"})
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: "pause_failed" in [r["code"] for r in events.recent()])
+    engine.answer(job.id, "done")
+    robot.statuses = [vac(4), vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert [r["level"] for r in events.recent() if r["code"] == "pause_failed"] == ["warn"]
+    assert not {"resume", "resume_failed"} & {r["code"] for r in events.recent()}
+
+
+async def test_resumed_by_hand_during_a_carry_question_is_not_resumed_again(config, events):
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    await engine.resume()
+    engine.answer(job.id, "done")
+    robot.statuses = [vac(4), vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert robot.sent.count(RESUME) == 1
+
+
+async def test_resumed_by_hand_during_a_carry_question_is_not_resumed_when_the_job_ends(config, events):
+    engine, robot, job = await _paused_for_a_carry(config, events)
+    await engine.resume()
+    await engine.home()
+    assert robot.sent.count(RESUME) == 1
+
+
+async def test_paused_by_hand_during_a_carry_question_is_resumed_on_the_answer(config, events):
+    """As the engine's own pause for the carry, when that is switched off or did not take."""
+    config.pause_for_carry = False
+    robot = FakeRobot([16, 1, 1, 4, 7])
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: job.question is not None)
+    await engine.pause()
+    engine.answer(job.id, "done")
+    await until(lambda: RESUME in robot.sent)
+    robot.statuses = [vac(4), vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert robot.sent.count(RESUME) == 1
+
+
+async def test_question_answered_while_a_pause_by_hand_is_being_sent(config, events):
+    sending, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowPause(FakeRobot):
+        async def _raw(self, method, params):
+            if (method, params) == PAUSE:
+                sending.set()
+                await gate.wait()
+            return await super()._raw(method, params)
+
+    config.pause_for_carry = False
+    robot = SlowPause([16, 1, 1, 4, 7])
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: job.question is not None)
+    pausing = asyncio.create_task(engine.pause())
+    await sending.wait()
+    engine.answer(job.id, "done")
+    for _ in range(10):
+        await asyncio.sleep(0)
+    gate.set()
+    await pausing
+    await until(lambda: RESUME in robot.sent)
+    assert robot.sent[-2:] == [PAUSE, RESUME]
+    await engine.stop()
+
+
+async def test_pause_by_hand_that_fails_is_not_resumed(config, events):
+    config.pause_for_carry = False
+    robot = FakeRobot([16, 1, 1, 4], fail={"setRobotPause": "-40210"})
+    engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"]))
+    await until(lambda: job.question is not None)
+    with pytest.raises(RobotError):
+        await engine.pause()
+    robot.fail = {}
+    await engine.home()
+    assert RESUME not in robot.sent
+
+
+async def test_paused_by_hand_without_a_carry_question_is_left_paused(config, events):
+    robot = FakeRobot([16, 1, 1, 7, 7, 7])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.submit(JobRequest(rooms=["outer hall"], mode="vac"))
+    await until(lambda: len(robot.statuses) <= 4)
+    await engine.pause()
+    await engine.home()
+    assert job.state == "stopped"
+    assert RESUME not in robot.sent
 
 
 async def test_pause_and_resume_commands(config, events):

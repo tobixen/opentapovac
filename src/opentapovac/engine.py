@@ -36,6 +36,8 @@ _LOGGER = logging.getLogger(__name__)
 
 #: resumed after a carry, but still paused or in standby this long: the resume didn't take
 RESUME_CHECK = 60
+#: the questions the engine pauses the robot for
+CARRY_ASKS = ("carry_in", "carry_out")
 
 #: guiding the robot home more often than this in a day: something else is wrong, ask a human
 GUIDES_PER_DAY = 3
@@ -210,7 +212,7 @@ class Engine:
         """Until the current job, and the queue after it, has ended."""
         while self._task is not None:
             task = self._task
-            await asyncio.shield(task)
+            await asyncio.wait([task])  # not shield(): that raises for a job cancelled before it got going
             if self._task is task:
                 break
         return self.job
@@ -234,7 +236,6 @@ class Engine:
             self._emit("warn", w, "plan_warning", job)
         try:
             await self._preflight(job)
-            self.track, self._track_failed = Track(self.config.tracks_dir / f"{job.id}.json"), False
             await self._load_map()
             for i, run in enumerate(job.runs):
                 job.step = i + 1
@@ -270,6 +271,9 @@ class Engine:
         `settle` looks like the end to the monitor, but leaves no record.
         """
         await self._wait_idle(job)
+        path = self.config.tracks_dir / f"{job.id}.json"
+        if self.track is None or self.track.path != path:  # from its first send: before it, the last one's tail
+            self.track, self._track_failed = Track(path), False
         await self._send(job, run, again)
         missed = await self._follow(job, run)
         await self._poll_track(job)
@@ -813,6 +817,7 @@ class Engine:
         self._emit("info", ", ".join(parts), "progress", job)
 
     async def _wait_idle(self, job: Job) -> None:
+        """Until the robot is idle; meanwhile the track the watcher followed (the last job's tail) is recorded."""
         watch = IdleWatch(self.config.settle)
         deadline = self.clock() + self.config.idle_timeout
         told = False
@@ -826,7 +831,10 @@ class Engine:
                 self._emit("warn", f"poll failed: {e}", "poll_failed", job)
                 await self.sleep(self.config.poll_interval)
                 continue
+            if self._watching:
+                await self._poll_track(None)
             if watch.feed(o):
+                self._watching = False  # this job follows it from here
                 if watch.standby:
                     self._emit("warn", "robot is in standby, not charging — is the base powered?", "standby", job)
                 return
@@ -1001,15 +1009,25 @@ class Engine:
         self._emit("info", "sent home", "home", by=by)
 
     async def pause(self, by: str | None = None) -> None:
-        """Pause the robot's run (`setRobotPause`); the job, if any, goes on watching."""
+        """Pause the robot's run (`setRobotPause`); the job, if any, goes on watching.
+
+        During a carry question this is the pause for the carry, resumed as that one is."""
         self._homing = None  # a human steers now
-        await self.robot.send("setRobotPause", PAUSE)
+        was = self._carry_paused
+        if self.job is not None and self.job.question is not None and self.job.question.code in CARRY_ASKS:
+            self._carry_paused = True  # before the reply: the question may be answered meanwhile
+        try:
+            await self.robot.send("setRobotPause", PAUSE)
+        except RobotError:
+            self._carry_paused = self._carry_paused and was
+            raise
         self._commanded_at = self.clock()
         self._emit("info", "paused", "pause", by=by)
 
     async def resume(self, by: str | None = None) -> None:
         self._homing = None
         await self.robot.send("setRobotPause", RESUME)
+        self._carry_paused = False  # resumed by a human: not to be resumed again
         self._commanded_at = self.clock()
         self._emit("info", "resumed", "resume", by=by)
 
