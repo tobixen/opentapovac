@@ -28,6 +28,10 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   without one (Home, goto, an error): it is resumed first, unless the job
   ended with a stop, a skip or a failed position check, or the robot was
   last seen on the base.
+* A robot lifted into standby (err 4) during a run no longer fails the
+  job as "robot gave up" after 5 minutes: the job asks for someone to put
+  it down and press its button, and goes on once it moves again or is
+  put on the base.
 * A pause or resume sent by hand during a carry question counts as the
   carry's: a robot paused by hand is resumed once it is carried, and one
   resumed by hand is not sent another resume.

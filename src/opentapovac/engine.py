@@ -906,7 +906,7 @@ class Engine:
                     probed_at = o.t
                     self._emit_progress(o, job)
                 await self._guide_step(o, job)
-                if m.ask is None:  # in a carry, the human at hand sees to it
+                if m.ask is None or m.ask.code not in CARRY_ASKS:  # in a carry, the human at hand sees to it
                     await self._homing_step(o, job)
                 for ev in m.step(o):
                     self._emit(ev.level, ev.msg, ev.code, job)
@@ -929,7 +929,7 @@ class Engine:
                     if m.ask is not None:
                         self._pose(job, m.ask)
                         posed_at, told = self.clock(), False
-                        if self.config.pause_for_carry and not self._carry_paused:
+                        if self.config.pause_for_carry and m.ask.code in CARRY_ASKS and not self._carry_paused:
                             await self._carry_pause(job)
                     posed = m.ask
                 elif posed is not None and not told and self.clock() - posed_at > self.config.human_wait_timeout:

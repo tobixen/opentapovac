@@ -1272,6 +1272,20 @@ async def test_resumed_when_seen_carried(config, events):
     assert robot.sent.index(PAUSE) < robot.sent.index(RESUME)
 
 
+async def test_lifted_into_standby_asks_without_pausing(config, events):
+    robot = FakeRobot([16, 1, vac(0, 4)])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.submit(JobRequest(rooms=["kitchen"], mode="vac"))
+    await until(lambda: job.question is not None)
+    assert job.question.code == "lifted_standby"
+    assert job.state == "waiting"
+    robot.statuses = [vac(1), vac(4), vac(16)]  # its button pressed
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert job.question is None
+    assert "setRobotPause" not in [m for m, _ in robot.sent]
+
+
 async def test_resume_without_effect_alerts(config, events):
     robot = FakeRobot([16, 1, 1, 4, 7])
     engine, _ = make_engine(carry_config(config, carry_out=True), events, robot)
@@ -1640,6 +1654,25 @@ async def test_left_the_dock_room_on_the_way_home_during_a_job(config, events):
     pauses = [p for m, p in robot.sent if m == "setRobotPause"]
     assert pauses == [{"pause": True}, {"pause": False}]
     assert "left_dock_room" in [r["code"] for r in events.recent()]
+
+
+async def test_left_the_dock_room_during_a_job_and_put_down_in_standby(config, events):
+    """Held, it reads standby with err 4: the lifted question must not keep it from being sent home."""
+    statuses = [16, 1, 4, 4, 4, vac(7), vac(0, 4), vac(0), 4, 19, 16]
+    robot = FakeRobot(statuses)
+    track = [(200, 200), (250, 200), (900, 200), (900, 200), (900, 200), (150, 150), (100, 100)]
+    calls = []
+
+    def path():
+        calls.append(1)
+        return 7, [(1, 0), *track[: min(len(calls), len(track))]]
+
+    robot.path = path
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"], mode="vac"))
+    assert job.state == "done", job.message
+    assert ("setSwitchCharge", {"switch_charge": True}) in robot.sent
+    assert "carried" in [r["code"] for r in events.recent()]
 
 
 async def test_points_before_the_robot_finds_itself_are_no_position(config, events):

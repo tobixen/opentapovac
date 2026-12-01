@@ -222,6 +222,53 @@ def test_lifted_and_put_down_answers_the_question():
     assert "carried" in codes(events)
 
 
+def test_lifted_into_standby_asks_a_human():
+    """2026-09-26: carried after the run, it sat in standby with err 4 and the run was failed as "gave up"."""
+    m = Monitor(sent_at=0, params=P)
+    events = feed(m, [obs(20, 1), obs(40, 0, 4)])
+    assert m.ask.code == "lifted_standby"
+    assert m.ask.choices == ["done"]
+    assert [e.level for e in events if e.code == "lifted_standby"] == ["alert"]
+    feed(m, [obs(400, 0, 4), obs(2000, 0, 4), obs(2020, 0)])  # put down: err 4 gone, still standby
+    assert m.phase == "running"
+    assert m.ask is not None
+    events = feed(m, [obs(2040, 1)])  # its button pressed: it goes on
+    assert m.ask is None
+    assert "going_on" in codes(events)
+    feed(m, [obs(2060, 4), obs(2080, 6), obs(2200, 6)])
+    assert m.phase == "done"
+
+
+def test_lifted_after_the_run_and_carried_to_the_dock():
+    m = Monitor(sent_at=0, params=P)
+    feed(m, [obs(20, 1), obs(40, 4), obs(60, 0, 4), obs(900, 0, 4)])
+    assert m.ask.code == "lifted_standby"
+    feed(m, [obs(920, 6), obs(1000, 6)])
+    assert m.ask is None
+    assert m.phase == "done"
+
+
+def test_lifted_into_standby_asked_once_per_lift():
+    m = Monitor(sent_at=0, params=P)
+    assert asks(m, [obs(20, 1), obs(40, 0, 4), obs(60, 0, 4), obs(80, 0, 4)]) == ["lifted_standby"]
+    assert asks(m, [obs(100, 1), obs(120, 0, 4)]) == ["lifted_standby"]
+
+
+def test_answered_lifted_but_still_in_standby_gives_up():
+    m = Monitor(sent_at=0, params=P)
+    feed(m, [obs(20, 1), obs(40, 0, 4)])
+    m.answer("done")
+    feed(m, [obs(60, 0, 4), obs(300, 0, 4)])
+    assert m.phase == "running"
+    feed(m, [obs(400, 0, 4)])
+    assert m.phase == "failed"
+
+
+def test_lifted_while_cleaning_is_no_question():
+    m = Monitor(sent_at=0, params=P)
+    assert asks(m, [obs(20, 1), obs(40, 1, 4), obs(60, 1)]) == []
+
+
 def test_position_check_due_after_the_carry():
     p = MonitorParams(verify_after=60)
     m = Monitor(sent_at=0, params=p, room="bedroom 2", carry_in=True)

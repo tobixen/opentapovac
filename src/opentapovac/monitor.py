@@ -32,6 +32,11 @@ is answered by `answer()`, or by the robot being seen lifted (err 4) and
 put down again; the engine then resumes it.  While a question is
 open, standby doesn't count as giving up.  After a carry-in, `verify_due`
 says when the position is worth checking.
+
+In any run, standby with err 4 (lifted) needs a human: the robot goes on
+only once its button is pressed (2026-09-26), so instead of giving up it
+asks (`lifted_standby`), once per lift.  The question is seen answered when
+the robot leaves standby: it goes on, or it was put on the base.
 """
 
 from __future__ import annotations
@@ -48,6 +53,8 @@ DRYING = 16
 AT_BASE = {5, 6, 9, 15, 16, 17, 18, 19}
 GOING_HOME = 4
 CLEANING = 1
+#: the question for a robot lifted into standby (err 4)
+LIFTED_STANDBY = "lifted_standby"
 
 
 @dataclass(frozen=True)
@@ -186,6 +193,7 @@ class Monitor:
         #: set once after a carry-in; the caller checks the position and clears it
         self.verify_due = False
         self._lifted = False  # err 4 seen while a question is open
+        self._lift_asked = False  # asked about this lift into standby; until it leaves standby
         self._carried = False  # carried in, position not checked yet
         self._steady_since: float | None = None  # cleaning, not relocating, since
         # carry_out: ask on the next trip home; armed once it is out cleaning, since
@@ -285,6 +293,13 @@ class Monitor:
         return ev
 
     def _carry(self, o: Observation) -> list[Event]:
+        if o.status != 0:
+            self._lift_asked = False
+        if self.ask is not None and self.ask.code == LIFTED_STANDBY:
+            if o.status == 0:
+                return []
+            self.answer("done")
+            return [Event("info", "going_on", f"no longer lifted into standby: {status_text(o.status)}")]
         if self.ask is not None:
             if 4 in o.errors:
                 self._lifted = True
@@ -293,6 +308,13 @@ class Monitor:
                 self.answer("done")
                 return [Event("info", "carried", f"{code.replace('_', ' ')}: seen lifted and put down")]
             return []
+        if o.status == 0 and 4 in o.errors and not self._lift_asked:
+            self._lift_asked = True
+            return self._ask(
+                LIFTED_STANDBY,
+                "the robot was lifted and stands still: put it down and press its button",
+                ["done"],
+            )
         if self.carry_out:
             if o.status == GOING_HOME or (o.recharging and o.status not in AT_BASE):
                 if self._out_armed:

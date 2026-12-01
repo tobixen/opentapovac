@@ -121,7 +121,8 @@ async def test_terminal_asker(monkeypatch, capsys):
     stdin.close()
 
 
-async def test_terminal_asker_cancelled_by_answer_elsewhere(monkeypatch):
+@pytest.mark.parametrize("code", ["answered", "going_on"])
+async def test_terminal_asker_cancelled_by_answer_elsewhere(monkeypatch, code):
     import asyncio
     import os
 
@@ -140,7 +141,7 @@ async def test_terminal_asker_cancelled_by_answer_elsewhere(monkeypatch):
     asker.feed({"code": "ask", "job": "j1"})
     await asyncio.sleep(0.01)
     task = asker._task
-    asker.feed({"code": "answered", "job": "j1"})
+    asker.feed({"code": code, "job": "j1"})
     await asyncio.sleep(0.01)
     assert task.cancelled()
     os.close(w)

@@ -133,8 +133,10 @@ Rules, all from config:
   robot vacuumed both rooms, then mopped both.  Mixed `clean_type`s per
   room are robot test 2 in the old spec, still to do.
 
-Human waits have a timeout (config).  On timeout the job is left paused
-and a notification says so; it never proceeds on its own.  A job ended
+Human waits have a timeout (config).  On timeout the job keeps waiting
+(with the robot paused, if the question is a carry) and a notification
+says so; it never proceeds on its own.  Only "send it again?" is dropped
+on timeout: the job goes on without sending the run again.  A job ended
 while waiting (Home, goto, an error) resumes the robot first, as a pause
 would otherwise outlive the job.  It stays paused when the job ended
 with a stop, a skip or a failed position check, and when the robot was
@@ -275,6 +277,14 @@ Where the build differs from the text above:
   off the dock (at a doorstep, waiting to be carried), so there it counts
   only as giving up, after `gave_up_after`.  A run that goes back to the
   base without ever cleaning fails after `start_timeout`.
+* **Lifted into standby asks a human** (`lifted_standby`), in any run:
+  standby with err 4 goes on only once the robot's button is pressed
+  (2026-09-26: carried after the run, it sat there 5 minutes and the job
+  failed as "gave up").  While the question is open, standby doesn't
+  count as giving up; it is seen answered once the robot leaves standby
+  (it goes on, or it was put on the base).  Asked once per lift; the
+  robot is not paused for it, and the walk home from the base's room
+  still sends it on home once it is put down.
 * **Err 21 is not the end of the job**: the robot went home by itself
   ~90 s later once (2026-09-25); on 2026-09-26 it was carried to the dock
   after ~40 s and then ended the run there, unfinished.  Standby during a
@@ -357,8 +367,8 @@ Where the build differs from the text above:
   carry.  Any pixel of the room within 15 cm of the position passes;
   another room's pixels stop the run (the app's stop payload) and fail the
   job; no room at all (wall, (0, 0)) is only a warning.
-* **Human wait timeout** raises an alert and keeps waiting; the job is
-  "waiting" until answered or stopped.  `opentapovac answer`, the web
+* **Human wait timeout** raises an alert and keeps waiting (but for
+  "send it again?", §3); the job is "waiting" until answered or stopped.  `opentapovac answer`, the web
   page, and the terminal of a standalone or `--wait` clean all answer.
 * Extra endpoints: `GET /ping`, `GET /rooms`, `POST /rooms/refresh`.
 * **Track and clean records are kept** (`tracks.py`): the robot's track
