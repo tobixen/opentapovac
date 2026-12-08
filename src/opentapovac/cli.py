@@ -222,7 +222,7 @@ class TerminalAsker:
         if code == "ask" and rec.get("job"):
             self.cancel()
             self._task = asyncio.get_running_loop().create_task(self._ask(rec["job"]))
-        elif code in ("answered", "carried", "going_on", "skipped") or code in JOB_END:
+        elif code in ("answered", "carried", "going_on", "skipped", "room_done") or code in JOB_END:
             self.cancel()
 
     def cancel(self) -> None:

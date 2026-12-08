@@ -187,7 +187,9 @@ the base; the robot waits at the doorstep.  A minute after it is put
 down the job checks that the robot knows where it is, and stops it if
 it thinks it is in another room.  "skip" drops the room and goes on with
 the rest.  For a `carry_out` room it asks each time the robot heads for
-the dock.  Lifting the robot and putting it down counts as "done".  The question shows on the web page, on the
+the dock, and a robot that cleans on after a mop wash goes back into
+the room: "room done" stops it there, and the job goes on with the rest
+once it has been carried to the dock.  Lifting the robot and putting it down counts as "done".  The question shows on the web page, on the
 terminal of a standalone or `--wait` clean, and in `opentapovac status`;
 the job waits until someone answers or stops it.  Meanwhile the robot is
 paused, so it doesn't give up the run at the doorstep, and resumed once

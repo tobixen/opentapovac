@@ -321,8 +321,9 @@ class Monitor:
                     self._out_armed = False
                     return self._ask(
                         "carry_out",
-                        f"the robot wants to go home: carry it out of {self.room} (press its button if it doesn't go on)",
-                        ["done"],
+                        f"the robot wants to go home: carry it out of {self.room} (press its button if it doesn't go on;"
+                        ' "room done" stops it there)',
+                        ["done", "room done"],
                     )
             elif o.status == CLEANING:
                 self._out_armed = True

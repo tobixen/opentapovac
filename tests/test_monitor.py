@@ -197,7 +197,7 @@ def test_ask_text_names_the_room():
     events = feed(m, [obs(20, 1), obs(40, 4)])
     assert [e.level for e in events if e.code == "carry_out"] == ["alert"]
     assert "living room" in m.ask.text
-    assert m.ask.choices == ["done"]
+    assert m.ask.choices == ["done", "room done"]
 
 
 def test_no_giving_up_while_a_human_is_asked():

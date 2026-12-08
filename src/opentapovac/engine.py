@@ -659,14 +659,14 @@ class Engine:
         self._emit("info", f"answered: {choice}", "answered", job, by)
         fut.set_result(choice)
 
-    async def _carry_pause(self, job: Job) -> None:
-        """Pause for a carry, so the run isn't given up at the doorstep."""
+    async def _carry_pause(self, job: Job, level: str = "warn") -> None:
+        """Pause for a carry, so the run isn't given up at the doorstep; `level`: of the message if it fails."""
         self._carry_paused = True  # before the reply: a job ended while waiting for it must resume the robot
         try:
             await self.robot.send("setRobotPause", PAUSE)
         except RobotError as e:
             self._carry_paused = False
-            self._emit("warn", f"could not pause it for the carry: {e}", "pause_failed", job)
+            self._emit(level, f"could not pause it for the carry: {e}", "pause_failed", job)
             return
         self._emit("info", "paused until it is carried", "pause", job)
 
@@ -680,6 +680,50 @@ class Engine:
             return None
         self._emit("info", f"{why}: resumed", "resume", job)
         return self.clock()
+
+    async def _wait_carried_back(self, job: Job, room: Room) -> None:
+        """Stopped inside a room it can't leave: wait until it is seen on the base, or a human says to go on.
+
+        Standing there it reads plain standby, which counts as idle: the next run would be sent from inside the room.
+        It may head home by itself after the stop (docs/protocol.md), towards the doorstep it can't cross: then it is
+        paused, once, and not after it was lifted, as a human sends it home then.
+        """
+        text = (
+            f"carry the robot from {room.label} to the base (press its button if it doesn't charge there):"
+            " the job goes on once it is there"
+        )
+        self._pose(job, Ask("carry_back", text, ["go on"]))
+        posed_at, told = self.clock(), False
+        handled = False  # lifted, or paused on its way home: leave it to the human
+        try:
+            while True:
+                await self.sleep(self.config.carry_poll_interval)
+                if job._answer is None or job._answer.done():
+                    if self._carry_paused:
+                        await self._carry_resume(job, "told to go on")
+                    return
+                if not told and self.clock() - posed_at > self.config.human_wait_timeout:
+                    told = True
+                    self._emit("alert", f"nobody has answered: {text}", "ask_timeout", job)
+                try:
+                    o = await self._observe()
+                except RobotError as e:
+                    self._emit("warn", f"poll failed: {e}", "poll_failed", job)
+                    continue
+                await self._poll_track(job)
+                if o.status in AT_BASE:
+                    self._carry_paused = False  # a resume could take it off again
+                    self._emit("info", "carry back: seen on the base", "carried", job)
+                    return
+                if 4 in o.errors:
+                    handled = True
+                elif o.status == GOING_HOME and not handled:
+                    handled = True
+                    await self._carry_pause(job, "alert")
+                elif o.status == GOING_HOME:
+                    self._carry_paused = False  # sent on by a human
+        finally:
+            self._unpose(job)
 
     async def _stop_run(self, job: Job) -> None:
         """Stop the robot's run, not to be resumed; an alert if it doesn't take the stop, as the job then fails."""
@@ -876,9 +920,13 @@ class Engine:
                     choice = job._answer.result()
                     self._unpose(job)
                     posed = None
-                    if choice == "skip":
+                    if choice in ("skip", "room done"):  # carry-in's and carry-out's: drop the rest of the room
                         await self._stop_run(job)
-                        self._emit("warn", f"skipped {room.label}: stop sent", "skipped", job)
+                        if choice == "skip":
+                            self._emit("warn", f"skipped {room.label}: stop sent", "skipped", job)
+                        else:
+                            self._emit("info", f"{room.label} done: stop sent", "room_done", job)
+                            await self._wait_carried_back(job, room)
                         return []
                     m.answer(choice)
                     if self._carry_paused:
@@ -922,6 +970,8 @@ class Engine:
                 if m.phase == "failed":
                     raise JobFailed(m.message)
                 if m.ask is not posed:  # a new question, or the monitor saw the old one done
+                    if posed is not None and job._answer is not None and job._answer.done():
+                        continue  # answered during this poll: the human's choice counts, not what was seen
                     if posed is not None:
                         self._unpose(job)
                         if self._carry_paused and m.ask is None:  # seen carried: lifted and put down

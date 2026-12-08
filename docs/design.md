@@ -329,8 +329,8 @@ Where the build differs from the text above:
   A stopped or failed job (Stop, Home, goto, an error) drops the queue,
   since a human stepped in or something is wrong.  Kept in memory only:
   a daemon restart loses it.
-* **Stop** is the app's stop payload (protocol.md); the robot heads home
-  by itself afterwards.  A stop while one is on its way is not sent again:
+* **Stop** is the app's stop payload (protocol.md); the robot has been
+  seen heading home ~20 s later, perhaps by itself.  A stop while one is on its way is not sent again:
   it ends any job started meanwhile and waits for that one.  On the page,
   Stop and Home each disable themselves until the daemon replies to them
   (35 s at most).  **Home** (`setSwitchCharge`, from the app, works
@@ -359,8 +359,16 @@ Where the build differs from the text above:
   carry-in room asked for later than first gets a warning.  In a
   `carry_out` run the question comes once per trip home (status 4, or
   `recharge_status` 1 away from the base).  Seeing the robot lifted
-  (err 4) and put down answers the question as "done"; "skip" (carry-in
-  only) stops that run and goes on with the next.
+  (err 4) and put down answers the question as "done"; "skip" (carry-in)
+  and "room done" (carry-out) stop that run and go on with the next, the
+  robot left where it stands, not resumed.  A carry-out room is re-entered
+  after a mid-run mop wash, each trip home another carry: "room done"
+  ends that, answered before it is lifted and put down (which answers "done").
+  After "room done" the robot is inside a room it can't leave, and in
+  standby, which would pass as idle: the job waits until it is seen on
+  the base (`carry_back`), or someone answers "go on" (an unpowered base
+  never shows).  If it heads home by itself after the stop, it is paused
+  once, unless it has been lifted.  Untried on the robot.
 * **VerifyPosition is not a step of its own**: `real_vac_coor` reads
   (0, 0) while docked, so the check is made during the run, once the robot
   has been cleaning, not relocating, for `verify_after` (60 s) after the

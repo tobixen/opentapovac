@@ -24,13 +24,13 @@
   `docs/scripts/move-border-living-room-hall.py MAP-BACKUP --send`, with
   the robot idle; then refresh the rooms on broxbox06 and check that the
   preset's ids (5 = hall) still hold.
-* **Carry-out rooms re-entered after a mid-run mop wash** (the living
-  room at 56 %): each trip home is another carry.  A "room done, go on"
-  answer on the carry-out question (as carry-in's "skip").
 * **Not yet tried on the robot:** pause for a carry and resume after it,
   pausing while it goes home (left the base's room) and what status it
   shows once put down, the job queue (in memory only: a restart loses
-  it).  Watch the first real use.
+  it), "room done" on a carry-out question (stops it at the doorstep,
+  then waits for it to be carried to the base; does it head
+  home by itself after the stop?  Lifting it and putting it down first
+  answers "done" instead).  Watch the first real use.
 * **The laptop CLI reaches broxbox06 only through an ssh tunnel**:
   `DaemonClient` has no basic auth for the nginx front.
 * `dock: true` in the room config is read by nothing.

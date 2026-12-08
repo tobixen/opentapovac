@@ -121,7 +121,7 @@ async def test_terminal_asker(monkeypatch, capsys):
     stdin.close()
 
 
-@pytest.mark.parametrize("code", ["answered", "going_on"])
+@pytest.mark.parametrize("code", ["answered", "going_on", "room_done"])
 async def test_terminal_asker_cancelled_by_answer_elsewhere(monkeypatch, code):
     import asyncio
     import os
