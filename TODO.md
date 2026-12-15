@@ -126,3 +126,35 @@
   vacuum-then-mop run; `test_progress_logged_every_minute` pins exactly 3
   lines to the fake clock.
 * ~~`gotoPoint`~~ works (2026-09-28), and so does the home route.
+
+## Several maps (attic, 2026-12-15)
+
+The robot now has a second map (the attic), and the app can switch
+maps.  The room table (`rooms_cache`) holds only room ids and names, and
+room ids are small integers on every map: a job, a `goto` or the
+lost-robot guide sent while the robot is on the attic map would use the
+attic's rooms under the house's names.  Remember the `map_id` the room
+table came from, and refuse a job (preflight) and skip the guide when
+`current_map_id` differs.
+
+The attic has no base.  With one on its map, runs there went back to
+"wash the mop" and got lost on the way; after "delete dock" on that map
+in the app (2026-12-15) the robot cleaned well and stopped where it had
+started: 13 min of vacuuming and mopping, 7 m², no trip to wash the mop,
+a new clean record, then standing still without an error (standby or
+sleeping; the log doesn't tell which).  The monitor takes standby for
+giving up, and would follow a sleeping robot for ever, so a run on a map without a base (`is_base_exist` in `getMapInfo`)
+needs its own end: a new clean record and standing still.
+
+The room table mix-up is real: the attic's one room replaced the house's
+rooms in the cache at 23:19 that evening, and was still there after a
+restart the next morning.
+
+Wanted: the web page shows both maps, and a job on the other map asks for
+the robot to be carried there, switches the map (protocol.md), and does
+the same on the way back to the base.
+
+When the recorded tracks get a map id, also fix which file they go to: an
+app run, followed within a minute by a job that is stopped while it waits
+for the robot to be idle, is recorded in the track of the job before it
+(`_run` sets `_watching` without a track of its own).
