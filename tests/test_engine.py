@@ -1283,6 +1283,18 @@ async def test_watcher_guides_an_app_run_home(config, events):
     assert robot.sent[-1] == ("setSwitchCharge", {"switch_charge": True})
 
 
+async def test_watcher_survives_a_map_without_pixels(config, events):
+    """2026-12-15, on a second floor: getMapData had no `map_data`, and the guide raised KeyError."""
+    config.home_route = ["outer hall", "kitchen"]
+    pixelless = {k: v for k, v in make_map().items() if k != "map_data"}
+    robot = FakeRobot([s for s in (4, vac(0, 21), vac(0, 21)) for _ in range(2)], map_data=pixelless)
+    engine, _ = make_engine(config, events, robot)
+    for _ in range(3):
+        await engine.watch_step()
+    assert _gotos(robot) == []
+    assert "no waypoint to guide it by" in " ".join(r["msg"] for r in events.recent())
+
+
 async def test_stop_ends_the_guide(config, events):
     config.home_route = ["outer hall", "kitchen"]
     robot = FakeRobot([16, 1, 4, vac(0, 21), 11, 0, 11, 0, 0, 0])
@@ -1916,3 +1928,15 @@ async def test_base_room_unknown_is_said_once(config, events):
     await engine.watch_step()
     await engine.watch_step()
     assert [r["code"] for r in events.recent()].count("dock_room_unknown") == 1
+
+
+async def test_map_without_pixels_is_an_error_and_not_kept(config, events):
+    robot = FakeRobot()
+    robot.map_data_reply = {k: v for k, v in make_map().items() if k != "map_data"}
+    engine, _ = make_engine(config, events, robot)
+    with pytest.raises(RobotError, match="no map"):
+        await engine.goto((300, 200))
+    with pytest.raises(RobotError, match="no map"):
+        await engine.map_png()
+    robot.map_data_reply = make_map()
+    assert (await engine.map_png()).startswith(b"\x89PNG")

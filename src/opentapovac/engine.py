@@ -821,6 +821,8 @@ class Engine:
             self._map = await self.robot.map_data()
         except Exception:  # noqa: BLE001 — names rooms in the progress lines, places the home route
             self._map = None
+        if self._map is not None and "map_data" not in self._map:  # seen on a second floor: no pixels
+            self._map = None
 
     def _room_now(self) -> str | None:
         """The room of the last track point, if there is a track and a map."""
@@ -1172,6 +1174,8 @@ class Engine:
         """The robot's map, fetched once; `fresh` fetches it anew (the old one stays if that fails)."""
         if self._map_data is None or fresh:
             md = await self.robot.map_data()
+            if "map_data" not in md:  # seen on a second floor
+                raise RobotError("the robot has no map of where it is")
             self._set_rooms(md)
             self._map_data = md
         return self._map_data

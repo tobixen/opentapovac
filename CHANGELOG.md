@@ -27,6 +27,8 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 
 ### Fixed
 
+* A robot without a map (seen on another floor) no longer crashes the
+  watcher when it tries to guide it home, nor goto and the map page.
 * A robot paused for a carry no longer stays paused when the job ends
   without one (Home, goto, an error): it is resumed first, unless the job
   ended with a stop, a skip or a failed position check, or the robot was
