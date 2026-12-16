@@ -160,7 +160,9 @@ that trip.
 Each of the robot's maps has its own rooms, and a job is for one map.
 For a map without the base ("delete dock" on it in the app), the job
 switches the robot to that map and asks someone to carry it there; press
-"done" once it is put down.  The run is over when the robot stands still.
+"done" once it is put down, or start the robot with its own button.  The
+button cleans the whole map with the robot's own settings, not the job's.
+The run is over when the robot stands still.
 There is no base to wash the mop or fit it at, so the mode is "vacuum and
 mop" unless told otherwise, the mop should be wet when it leaves the
 base, and "vacuum then mop" takes `--force`.

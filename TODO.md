@@ -129,12 +129,10 @@
 
 ## Several maps (attic, 2026-12-15)
 
-Built (design.md §9), against a scripted robot; only the map switch is
-tried on the real one (2026-12-16).  To try:
+Built (design.md §9).  On the real robot, 2026-12-16: carried up after the
+map switch, it knew where it was; its button started a run of its own;
+that run ended as "going home" for 45 s, then standby, at 100 %.  To try:
 
-* Carried with the map switched before the carry: does it find itself
-  upstairs, and must its button be pressed to clear err 4 (which may start
-  a run of its own)?
-* Which status does a run without a base end in, standby or sleeping?
+* Back on the base after an attic job: does the map switch back?
 * "Vacuum then mop" upstairs (with `--force`): the robot can carry the
   mops along unused, if they were wet when it left the base.

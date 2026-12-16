@@ -389,7 +389,16 @@ Where the build differs from the text above:
   * A job for a map without a base: the map is switched as the question
     "carry the robot there" goes up, so it is right when the robot is put
     down; cancelled with the robot still on the base, it is switched back.
-    The run is sent after "done", not from the base.
+    The run is sent after "done", not from the base; carried back down
+    before it was sent, the question is asked again.
+  * Started with its own button after the carry (with or without "done"),
+    the robot's run is taken for the whole job: followed and recorded, and
+    nothing more is sent.  Not if it was last seen on the base; contact
+    lost since then counts as carried, as the coverage may be poor where
+    it is put down.  A wrong guess only follows a run, it sends nothing.
+  * For the same reason, after the carry the maps are read for up to
+    `start_timeout`, and a run whose reply was lost is sent again if the
+    robot is seen standing still at the next look.
   * Right before every run the map is read again, and a job whose map is
     gone or no longer the current one fails; a run for another floor is
     never sent from the base.
