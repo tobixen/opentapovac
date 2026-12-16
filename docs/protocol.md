@@ -345,6 +345,10 @@ From the app, not yet sent unless noted:
   16 for a moment, with prompt code 7600901.  `getMapData` answers for
   either map, but without `real_charge_coor` for one that isn't the
   current one or has no base.
+* Delete a map: `deleteMap {"map_id": <id>}` (app
+  `RobotMapManageRepository.W3`).  Sent while docked, 2026-12-16, for an
+  unlocked map that wasn't the current one: `null`, and the map is gone
+  from `getMapInfo`.  Not tried on a locked map or the current one.
 * `map_locked`: 0 unlocked, 1 locked by the user, 2 locked by the robot
   itself (app `RobotMapInfo`); the attic's reads 2.
 * "Delete dock" on a map, presumably (*from app*, value not sent): `setMapInfo {"map_list":
