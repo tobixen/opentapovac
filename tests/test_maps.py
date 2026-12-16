@@ -154,6 +154,7 @@ async def test_job_in_the_attic(config, events):
     assert runs(robot) == [[1]]
     assert robot.sent[1][1]["area_list"][0]["clean_type"] == 0  # vacuum and mop: no base to fit the mop at
     assert "carry_home" in codes(events)
+    assert robot.sent[-1] == switch(HOUSE)  # still upstairs: ready for its home button downstairs
     assert "no_record" in codes(events)  # it may have stopped early
     assert "gave up" not in job.message
     assert Track(None).map_id is None
@@ -212,11 +213,11 @@ async def test_house_job_from_the_attic_waits_for_the_base(config, events):
     engine, robot = two_maps(config, events, [0], current=ATTIC)
     job = await engine.submit(JobRequest(rooms=["kitchen"]))
     await until(lambda: job.question is not None)
-    assert robot.sent == []
-    robot.statuses = [vac(0, 4), vac(16), vac(16), vac(1), vac(4), vac(16)]
+    assert robot.sent == [switch(HOUSE)]  # before the carry: put down near the base, it must find its way
+    robot.statuses = [vac(0), vac(4), vac(4), vac(16), vac(16), vac(1), vac(4), vac(16)]  # its home button
     await engine.wait()
     assert job.state == "done", job.message
-    assert robot.sent[0] == switch(HOUSE)
+    assert [m for m, _ in robot.sent] == ["setMapInfo", "runCleanTask"]  # not paused on its way to the base
     assert runs(robot) == [[1]]
 
 
@@ -535,7 +536,7 @@ async def test_started_by_its_button_needs_no_answer(config, events):
     await engine.wait()
     assert job.state == "done", job.message
     assert runs(robot) == []
-    assert robot.sent == [switch(ATTIC)]  # not taken for cancelled
+    assert robot.sent == [switch(ATTIC), switch(HOUSE)]  # back only once it is done
 
 
 async def test_own_start_covers_every_run_of_the_job(config, events):
@@ -633,7 +634,7 @@ async def test_own_start_minds_no_carry_rooms(config, events):
     robot.statuses = [vac(0), *[vac(1)] * 8, vac(4), vac(0)]
     await engine.wait()
     assert job.state == "done", job.message
-    assert robot.sent == [switch(ATTIC)]
+    assert robot.sent == [switch(ATTIC), switch(HOUSE)]
 
 
 async def test_own_start_is_drawn_as_what_it_did(config, events):
@@ -736,3 +737,283 @@ async def test_run_whose_reply_was_lost_is_not_sent_again(config, events):
     await engine.wait()
     assert job.state == "done", job.message
     assert runs(robot) == [[1]]
+
+
+async def test_next_attic_job_keeps_the_map(config, events):
+    engine, robot, job = await attic_job(config, events)
+    second = await engine.submit(JobRequest(rooms=["loft"], map="attic"))
+    robot.statuses = [vac(0)] * 5 + [vac(1), vac(1), vac(0)]
+    engine.answer(job.id, "done")
+    await until(lambda: job.state == "done")
+    assert switch(HOUSE) not in robot.sent
+    await until(lambda: len(runs(robot)) == 2)
+    robot.statuses = [vac(1), vac(0)]
+    await engine.wait()
+    assert second.state == "done", second.message
+    assert robot.sent[-1] == switch(HOUSE)
+
+
+async def stand_still(engine):
+    """The watcher's looks while the robot does what it does for as long as `settle`."""
+    await engine.watch_step()
+    engine.clock.t += engine.config.settle
+    await engine.watch_step()
+
+
+async def test_stopped_in_the_attic_the_map_is_switched_once_it_stands_still(config, events):
+    engine, robot, job = await attic_job(config, events)
+    robot.statuses = [vac(0)] * 5 + [vac(1)]
+    engine.answer(job.id, "done")
+    await until(lambda: "started" in codes(events))
+    await engine.stop()
+    await engine.watch_step()  # still rolling
+    assert switch(HOUSE) not in robot.sent
+    robot.statuses = [vac(0)]
+    await stand_still(engine)
+    assert robot.sent[-1] == switch(HOUSE)
+
+
+async def test_after_an_app_run_in_the_attic_the_map_is_switched(config, events):
+    engine, robot = two_maps(config, events, [0], current=ATTIC)
+    await engine.watch_step()
+    await engine.watch_step()
+    assert robot.sent == []  # put there with "use this map", perhaps about to be started
+    robot.statuses = [vac(1)]
+    await engine.watch_step()
+    robot.statuses = [vac(0)]
+    await engine.watch_step()
+    assert robot.sent == []  # it may be started again
+    await stand_still(engine)
+    assert robot.sent == [switch(HOUSE)]
+    assert "carry_home" in codes(events)
+
+
+async def test_job_refused_in_the_attic_leaves_the_map(config, events):
+    engine, robot, job = await attic_job(config, events, statuses=[0], current=ATTIC, locked=0)
+    await engine.wait()
+    assert job.state == "failed"
+    await engine.watch_step()
+    assert robot.sent == []
+
+
+async def test_switch_after_the_job_failing_is_tried_again(config, events):
+    engine, robot = two_maps(config, events, [0] * 8 + [1, 1, 0], current=ATTIC)
+    robot.fail = {"setMapInfo": "timeout"}
+    job = await engine.run(JobRequest(rooms=["loft"], map="attic"))
+    assert job.state == "done", job.message
+    assert "map_switch_failed" in codes(events)
+    robot.fail = {}
+    await engine.watch_step()
+    assert robot.sent[-1] == switch(HOUSE)
+
+
+async def test_sent_home_from_the_page_once_carried_down(config, events):
+    engine, robot = two_maps(config, events, [0], current=ATTIC)
+    job = await engine.submit(JobRequest(rooms=["kitchen"]))
+    await until(lambda: job.question is not None)
+    assert job.question.choices == ["send it home", "go on"]
+    engine.answer(job.id, "send it home")
+    await until(lambda: robot.sent[-1][0] == "setSwitchCharge")
+    await until(lambda: job.question is not None)  # until it is there
+    robot.statuses = [vac(4), vac(16), vac(16), vac(1), vac(4), vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert ("setRobotPause", {"pause": True}) not in robot.sent
+
+
+async def attic_run_done(config, events):
+    """An attic job has ended, and the robot still stands there."""
+    engine, robot = two_maps(config, events, [0] * 8 + [1, 1, 0], current=ATTIC)
+    job = await engine.run(JobRequest(rooms=["loft"], map="attic"))
+    assert job.state == "done", job.message
+    assert robot.sent[-1] == switch(HOUSE)
+    return engine, robot
+
+
+async def asks_for_the_carry_down(engine, robot):
+    n = len(runs(robot))
+    job = await engine.submit(JobRequest(rooms=["kitchen"]))
+    await until(lambda: job.question is not None or not job.active or len(runs(robot)) > n)
+    assert len(runs(robot)) == n
+    assert job.question.code == "carry_back"
+    return job
+
+
+async def test_house_job_before_the_carry_down_asks_for_it(config, events):
+    engine, robot = await attic_run_done(config, events)
+    await asks_for_the_carry_down(engine, robot)
+    await engine.stop()
+    job = await asks_for_the_carry_down(engine, robot)  # stopped: it is still up there
+    robot.statuses = [vac(16), vac(16), vac(1), vac(4), vac(16)]
+    await engine.wait()
+    assert job.state == "done", job.message
+
+
+async def test_house_job_before_the_carry_down_asks_for_it_after_a_restart(config, events):
+    _, robot = await attic_run_done(config, events)
+    clock = FakeClock()
+    engine = Engine(robot, config, events, clock=clock, sleep=clock.sleep)
+    await asks_for_the_carry_down(engine, robot)
+    await engine.stop()
+
+
+async def test_house_job_stopped_during_the_carry_question_asks_again(config, events):
+    """Carried up by hand, and nothing has run there."""
+    engine, robot = two_maps(config, events, [0], current=ATTIC)
+    await asks_for_the_carry_down(engine, robot)
+    await engine.stop()
+    await asks_for_the_carry_down(engine, robot)
+    await engine.stop()
+
+
+async def test_told_to_go_on_it_is_not_asked_again(config, events):
+    """An unpowered base never shows."""
+    engine, robot = await attic_run_done(config, events)
+    job = await asks_for_the_carry_down(engine, robot)
+    n = len(runs(robot))
+    engine.answer(job.id, "go on")
+    await until(lambda: len(runs(robot)) > n)
+    await engine.stop()
+    job = await engine.submit(JobRequest(rooms=["kitchen"]))
+    await until(lambda: len(runs(robot)) > n + 1)
+    assert job.question is None
+    await engine.stop()
+
+
+async def test_seen_on_the_base_it_is_down(config, events):
+    engine, robot = await attic_run_done(config, events)
+    robot.statuses = [vac(16)]
+    await engine.watch_step()
+    robot.statuses = [vac(0)]  # standing in the house
+    n = len(runs(robot))
+    job = await engine.submit(JobRequest(rooms=["kitchen"]))
+    await until(lambda: len(runs(robot)) > n or job.question is not None)
+    assert job.question is None
+    await engine.stop()
+
+
+async def test_lifted_on_the_way_up_the_map_stays(config, events):
+    engine, robot = two_maps(config, events, [5])
+    await engine.watch_step()
+    await engine.switch_map(ATTIC)
+    robot.statuses = [vac(0, 4)]
+    await engine.watch_step()
+    robot.statuses = [vac(0)]
+    await stand_still(engine)
+    await stand_still(engine)
+    assert robot.sent == [switch(ATTIC)]
+
+
+async def test_map_chosen_during_a_mop_wash_stays(config, events):
+    engine, robot = two_maps(config, events, [15])
+    await engine.watch_step()
+    await engine.switch_map(ATTIC)
+    await engine.watch_step()
+    robot.statuses = [vac(16)]
+    await engine.watch_step()
+    robot.statuses = [vac(0)]
+    await stand_still(engine)
+    await stand_still(engine)
+    assert robot.sent == [switch(ATTIC)]
+
+
+async def test_map_chosen_again_after_a_run_stays(config, events):
+    engine, robot = await attic_run_done(config, events)
+    await engine.switch_map(ATTIC)
+    await stand_still(engine)
+    await stand_still(engine)
+    assert robot.sent[-1] == switch(ATTIC)
+
+
+async def test_run_that_never_arrived_leaves_the_map(config, events):
+    engine, robot, job = await attic_job(config, events)
+    robot.statuses = [vac(0)]
+    robot.fail = {"runCleanTask": "timeout"}
+    engine.answer(job.id, "done")
+    await engine.wait()
+    assert job.state == "failed"
+    robot.fail = {}
+    await stand_still(engine)
+    await stand_still(engine)
+    assert robot.sent == [switch(ATTIC)]  # its button may start it yet
+
+
+async def test_started_again_and_lifted_the_map_stays(config, events):
+    engine, robot = two_maps(config, events, [1], current=ATTIC)
+    await engine.watch_step()
+    robot.statuses = [vac(0)]
+    await engine.watch_step()
+    robot.statuses = [vac(1)]
+    engine.clock.t += config.settle
+    await engine.watch_step()
+    robot.statuses = [vac(0, 4)]
+    await stand_still(engine)
+    assert robot.sent == []
+    robot.statuses = [vac(0)]
+    await engine.watch_step()
+    assert robot.sent == []  # just put down
+
+
+async def failed_switch(config, events):
+    engine, robot = two_maps(config, events, [0] * 8 + [1, 1, 0], current=ATTIC)
+    robot.fail = {"setMapInfo": "timeout"}
+    job = await engine.run(JobRequest(rooms=["loft"], map="attic"))
+    assert job.state == "done", job.message
+    robot.fail = {}
+    return engine, robot
+
+
+async def test_not_told_to_carry_it_down_before_the_map_is_switched(config, events):
+    engine, robot = await failed_switch(config, events)
+    assert "carry_wait" in codes(events)
+    assert "carry_home" not in codes(events)
+    await engine.watch_step()
+    assert robot.sent[-1] == switch(HOUSE)
+    assert "carry_home" in codes(events)
+
+
+async def test_return_to_dock_switches_the_map_first(config, events):
+    engine, robot = await failed_switch(config, events)
+    await engine.home()
+    assert robot.sent[-2:] == [switch(HOUSE), ("setSwitchCharge", {"switch_charge": True})]
+
+
+async def test_return_to_dock_is_refused_during_an_app_run_in_the_attic(config, events):
+    engine, robot = two_maps(config, events, [1], current=ATTIC)
+    await engine.watch_step()
+    with pytest.raises(PlanError, match="no base"):
+        await engine.home()
+    assert robot.sent == []
+
+
+async def test_after_a_restart_the_map_is_still_switched(config, events):
+    _, robot = await failed_switch(config, events)
+    clock = FakeClock()
+    engine = Engine(robot, config, events, clock=clock, sleep=clock.sleep)
+    await stand_still(engine)
+    assert robot.sent[-1] == switch(HOUSE)
+
+
+async def test_run_that_stopped_early_can_be_finished(config, events):
+    await attic_run_done(config, events)  # the robot has no record of it
+    msg = next(r["msg"] for r in events.recent() if r["code"] == "carry_home")
+    assert 'press "Use this map" on attic first' in msg
+
+
+async def test_run_with_a_record_says_nothing_of_finishing_it(config, events):
+    engine, robot, job = await attic_job(config, events)
+    robot.statuses = [vac(0)] * 5 + [vac(1), vac(1), vac(0)]
+    engine._fetch_records = lambda *a, **k: asyncio.sleep(0, [{"a": "record"}])
+    engine.answer(job.id, "done")
+    await engine.wait()
+    msg = next(r["msg"] for r in events.recent() if r["code"] == "carry_home")
+    assert "Use this map" not in msg
+
+
+async def test_nothing_to_wait_for_without_a_map_with_a_base(config, events):
+    engine, robot = two_maps(config, events, [0] * 8 + [1, 1, 0], current=ATTIC)
+    for m in robot.map_info_reply["map_list"]:
+        m["is_base_exist"] = False
+    await engine.run(JobRequest(rooms=["loft"], map="attic"))
+    assert "carry_home" in codes(events)
+    assert "carry_wait" not in codes(events)

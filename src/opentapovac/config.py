@@ -98,6 +98,10 @@ class Config:
         return self.state_dir / "clean-records.jsonl"
 
     @property
+    def floor_file(self) -> Path:
+        return self.state_dir / "floor.json"
+
+    @property
     def rooms_cache(self) -> Path:
         return self.cache_dir / "rooms.json"
 

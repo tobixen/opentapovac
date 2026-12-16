@@ -12,9 +12,9 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 * Several maps (floors), each with its own rooms: a job for a floor
   without the base (`--map`, or its rooms on the web page) switches the
   robot's map and asks for it to be carried there (it can be started with
-  its own button, too), and the map is switched back once it is on the
-  base.  The web page shows every map, and can
-  switch and lock them.
+  its own button, too), and the map is switched back when it is done, so
+  that it finds its way to the base once carried down.  The web page
+  shows every map, and can switch and lock them.
 * The log names who sent each command (login, address and browser), and
   warns when the robot leaves the base without a command from here.
 * Going home from the base's room and leaving it, the robot is paused and

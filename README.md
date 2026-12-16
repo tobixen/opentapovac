@@ -167,10 +167,14 @@ There is no base to wash the mop or fit it at, so the mode is "vacuum and
 mop" unless told otherwise, the mop should be wet when it leaves the
 base, and "vacuum then mop" takes `--force`.
 
-Back on the base the map is switched back, whoever carried the robot and
-whoever started the run.  A job for the house, sent while the robot is
-elsewhere, asks for it to be carried to the base first.  `opentapovac
-use-map NAME`, or "Use this map" on the web page, switches by hand.
+When the run is over the map is switched back, and a message says so.
+Then carry the robot down, put it down near the base and press its home
+button, or "Return to dock" on the web page.  To finish a run up there
+that stopped early, press "Use this map" on that floor's map first.  A
+job for the house, sent before the robot is back on the base, switches
+the map if needed and asks for the robot to be carried down first.
+`opentapovac use-map NAME`, or "Use this map" on the web page, switches
+by hand.
 
 ## The web page
 

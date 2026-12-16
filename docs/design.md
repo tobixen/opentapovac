@@ -366,7 +366,7 @@ Where the build differs from the text above:
   ends that, answered before it is lifted and put down (which answers "done").
   After "room done" the robot is inside a room it can't leave, and in
   standby, which would pass as idle: the job waits until it is seen on
-  the base (`carry_back`), or someone answers "go on" (an unpowered base
+  the base (`carry_back`; "send it home" sends it there), or someone answers "go on" (an unpowered base
   never shows).  If it heads home by itself after the stop, it is paused
   once, unless it has been lifted.  Untried on the robot.
 * **VerifyPosition is not a step of its own**: `real_vac_coor` reads
@@ -406,7 +406,19 @@ Where the build differs from the text above:
     for `settle`) after cleaning is the end of a run, with an alert if the
     robot has no new clean record of it; there is no guide
     home, no watch on the base's room, and Home is refused.
-  * Coming back to the base switches to its map, also outside jobs and
+  * Once a run there is over and the robot stands still, the map with the
+    base is switched to, before the robot is carried down: it has to get
+    onto the base by itself, and with the other map it went searching
+    (2026-12-16).  The same when a job for the house finds it upstairs.
+    Not before a run: it may be about to be started there.  So only once
+    it has been seen cleaning on that map, and outside jobs only after
+    standing still for `settle` without an error.  The alert to carry it
+    down comes once the switch has worked.
+  * With the map switched back, the map no longer tells that the robot is
+    still upstairs.  That is remembered until it is seen on the base (or
+    someone answers "go on"), also over a restart (`floor.json` in the
+    state directory), so that a job for the house asks for the carry.
+  * Coming back to the base switches to its map, too, also outside jobs and
     when the daemon starts with the robot there; tried again until it works.
     Switched by hand while on the base, it is left alone: someone is about
     to carry the robot.

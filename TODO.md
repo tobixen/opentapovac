@@ -109,8 +109,8 @@
   (relocation watchdog, design.md §4, gets priority); a right position and
   a wrong route means the firmware planner.
   The position costs a whole `getMapData` reply a minute, inline in the
-  poll loop (30 s timeout): time it on the robot, and probe the position
-  less often if it is slow.
+  poll loop (30 s timeout): mostly under 1 s, 2.2 s once (2026-12-16,
+  docked), so once a minute is fine.
 * **Skipped vacuum pass** (22:18): find out why.  Try `support_continue:
   false`, or a stop before the run, and see if it vacuums.  (`getMopState`
   is now read on every poll while cleaning, so a short vacuum pass is no
@@ -133,6 +133,8 @@ Built (design.md §9).  On the real robot, 2026-12-16: carried up after the
 map switch, it knew where it was; its button started a run of its own;
 that run ended as "going home" for 45 s, then standby, at 100 %.  To try:
 
-* Back on the base after an attic job: does the map switch back?
+* Does the robot take the map switch standing upstairs, and find the
+  base by its home button once carried down?  (Switched only on the base,
+  it left the kitchen searching, 2026-12-16.)
 * "Vacuum then mop" upstairs (with `--force`): the robot can carry the
   mops along unused, if they were wet when it left the base.
