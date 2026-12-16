@@ -29,6 +29,7 @@ function refreshSelection() {
     b.classList.toggle("on", b.dataset.map === String(selMap) && selected.has(b.dataset.id));
   }
   for (const b of $("modes").children) b.classList.toggle("on", b.dataset.mode === mode);
+  $("thorough").disabled = mode === "vac";  // nothing to mop
   $("start").disabled = selected.size === 0;  // while busy, it queues
 }
 
@@ -91,7 +92,7 @@ function showRooms(d) {
     grid.append(...m.rooms.filter((r) => !r.forbidden).map((r) => roomButton(m, r)));
     return several || m.locked === false ? [floorTitle(m), grid] : [grid];
   }));
-  const presets = maps.flatMap((m) => m.presets.map((p) => button(p.label, () => start(p.rooms.map(String), p.mode, m))));
+  const presets = maps.flatMap((m) => m.presets.map((p) => button(p.label, () => start(p.rooms.map(String), p.mode, m, p.thorough))));
   $("presets").replaceChildren(...presets);
   $("presetbox").hidden = !presets.length;
   $("maps").replaceChildren(...maps.flatMap((m) => {
@@ -114,14 +115,17 @@ function showRooms(d) {
   refreshSelection();
 }
 
-async function start(rooms, presetMode, m) {
+async function start(rooms, presetMode, m, presetThorough) {
   say("");
   m = m || maps.find((x) => x.id === selMap);
   try {
     // a preset without a mode takes the one picked below, if that was picked for the same map
     const picked = m.id === selMap ? mode : m.default_mode;
-    await api("POST", "/jobs", {rooms, mode: presetMode || picked, map: m.id});
+    const jobMode = presetMode || picked;
+    const thorough = jobMode !== "vac" && Boolean(presetThorough ?? $("thorough").checked);
+    await api("POST", "/jobs", {rooms, mode: jobMode, map: m.id, thorough});
     selected.clear();
+    $("thorough").checked = false;  // for one job at a time
   } catch (e) { say(e.message); }
   loadStatus();
 }

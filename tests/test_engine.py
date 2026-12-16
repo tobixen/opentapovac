@@ -686,7 +686,7 @@ async def test_order_applied(config, events):
     config.order = {"first": [6], "last": ["kjøkken"]}
     robot = FakeRobot(A_RUN)
     engine, _ = make_engine(config, events, robot)
-    job = await engine.run(JobRequest(rooms=["kitchen", "outer hall"]))
+    job = await engine.run(JobRequest(rooms=["kitchen", "outer hall"], mode="vac"))
     assert job.state == "done", job.message
     assert [a["id"] for a in robot.sent[0][1]["area_list"]] == [6, 1]
 
@@ -1100,6 +1100,7 @@ async def test_no_redo_when_mop_reads_failed_while_cleaning(config, events):
 
 
 async def test_only_the_rooms_to_mop_are_mopped_again(config, events):
+    config.split_passes = False
     robot = forgetful([*NO_MOP, *NO_MOP])
     engine, _ = make_engine(config, events, robot)
     req = JobRequest(rooms=["kitchen", "outer hall"], mode="vac_then_mop")
@@ -1803,7 +1804,7 @@ async def test_left_the_dock_room_on_the_way_home_during_a_job(config, events):
     calls = []
 
     def path():
-        calls.append(1)
+        calls.extend([1] if robot.sent else [])  # not the look before the run
         return 7, [(1, 0), *track[: min(len(calls), len(track))]]
 
     robot.path = path
@@ -1822,7 +1823,7 @@ async def test_left_the_dock_room_during_a_job_and_put_down_in_standby(config, e
     calls = []
 
     def path():
-        calls.append(1)
+        calls.extend([1] if robot.sent else [])  # not the look before the run
         return 7, [(1, 0), *track[: min(len(calls), len(track))]]
 
     robot.path = path

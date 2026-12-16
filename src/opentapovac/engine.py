@@ -282,7 +282,7 @@ class Engine:
             return plan(req, self.rooms, self.config, warnings)
         if not m.has_base and (req.mode or m.config.defaults.mode) == "vac_then_mop" and not req.force:
             raise PlanError(f"{m.label} has no base to fit the mop at between vacuuming and mopping (force to try)")
-        return plan(req, self._table(m), m.config, warnings)
+        return plan(req, self._table(m), m.config, warnings, m.has_base)
 
     def _last_track(self) -> Track | None:
         files = sorted(self.config.tracks_dir.glob("*.json"), key=lambda f: f.stat().st_mtime)

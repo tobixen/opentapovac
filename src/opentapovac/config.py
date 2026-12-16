@@ -72,6 +72,8 @@ class Config:
     carry_poll_interval: float = 5
     #: send a run again, once, when the robot left it unfinished or skipped its mop pass
     redo_missed: bool = True
+    #: "vacuum then mop" in several rooms as two runs: left to one, the robot has vacuumed only the first room
+    split_passes: bool = True
     #: lost on its way home (dock not found): go to these rooms in turn, then home;
     #: `waypoints: {home_route: [...]}` in the file, `rooms: {X: {home_route: [...]}}` per room
     home_route: list[int | str] = field(default_factory=list)

@@ -48,6 +48,10 @@ def goto_payload(x: int, y: int) -> dict[str, Any]:
     return {"switch": True, "point": [x, y]}
 
 
+#: water levels 0-3 (app `RobotParamValue.CisternLevel`)
+WATER_MAX = 3
+
+
 @dataclass(frozen=True)
 class Settings:
     mode: str = "vac_then_mop"

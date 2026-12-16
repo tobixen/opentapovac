@@ -65,6 +65,18 @@ async def test_job_lifecycle(make_client):
     await client.close()
 
 
+async def test_thorough_job(make_client):
+    client, engine, robot = await make_client()
+    r = await client.post("/jobs", json={"rooms": ["kitchen"], "mode": "mop", "thorough": True})
+    assert r.status == 201
+    await engine.wait()
+    item = robot.sent[0][1]["area_list"][0]
+    assert (item["clean_number"], item["cistern"]) == (2, 3)
+    r = await client.post("/jobs", json={"rooms": ["kitchen"], "mode": "vac", "thorough": True})
+    assert r.status == 400
+    await client.close()
+
+
 async def test_bad_request_and_busy(make_client):
     client, _, _ = await make_client(statuses=(16, 1))
     assert (await client.post("/jobs", json={"rooms": ["bathroom"]})).status == 400

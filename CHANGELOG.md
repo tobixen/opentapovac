@@ -15,6 +15,8 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   its own button, too), and the map is switched back when it is done, so
   that it finds its way to the base once carried down.  The web page
   shows every map, and can switch and lock them.
+* Thorough cleaning (`--thorough`, a checkbox on the web page): mops
+  twice, with extra water.
 * The log names who sent each command (login, address and browser), and
   warns when the robot leaves the base without a command from here.
 * Going home from the base's room and leaving it, the robot is paused and
@@ -30,6 +32,11 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   (`real_vac_coor`), and its room when that is not the track's: a wrong
   position points at mislocalization, a right one and a wrong route at
   the robot's own planner.
+
+### Changed
+
+* "Vacuum then mop" in several rooms is sent as two runs, as the robot
+  has skipped the vacuuming in all but the first room (`split_passes`).
 
 ### Fixed
 

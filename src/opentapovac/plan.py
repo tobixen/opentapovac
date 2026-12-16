@@ -10,11 +10,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
 from .config import Config
-from .payloads import MODE_LABELS, Settings
+from .payloads import MODE_LABELS, WATER_MAX, Settings
 from .rooms import Room, RoomError, RoomTable
 
 
@@ -33,6 +34,9 @@ class JobRequest:
     sequential: bool = False
     #: allow forbidden rooms and an unlocked map
     force: bool = False
+    #: mop twice, with the most water, where `passes` and `water` don't say otherwise.  The vacuuming is as usual,
+    #: but for rooms the robot is carried to and on maps without a base: one run there, so both are done twice
+    thorough: bool = False
     #: the map the rooms are on, by id or name; None: the one with the base
     map: int | str | None = None
 
@@ -62,7 +66,15 @@ class Run:
         return [r for r, _ in self.items]
 
     def describe(self) -> str:
-        return ", ".join(f"{r.label} ({MODE_LABELS[s.mode]})" for r, s in self.items)
+        return ", ".join(f"{r.label} ({_describe(s)})" for r, s in self.items)
+
+
+def _describe(s: Settings) -> str:
+    return (
+        MODE_LABELS[s.mode]
+        + (f" {s.passes} ×" if s.passes != 1 else "")
+        + (", extra water" if s.water >= WATER_MAX and s.mode != "vac" else "")
+    )
 
 
 def _resolve_all(tokens: list[Any], table: RoomTable) -> list[Room]:
@@ -91,17 +103,27 @@ def order_rooms(rooms: list[Room], table: RoomTable, config: Config) -> list[Roo
     return [r for _, r in sorted(enumerate(rooms), key=key)]
 
 
-def plan(req: JobRequest, table: RoomTable, config: Config, warnings: list[str] | None = None) -> list[Run]:
-    """The runs for `req`; things the requester should know are appended to `warnings`."""
+def plan(
+    req: JobRequest, table: RoomTable, config: Config, warnings: list[str] | None = None, has_base: bool = True
+) -> list[Run]:
+    """The runs for `req`; things the requester should know are appended to `warnings`.
+
+    "Vacuum then mop" in several rooms becomes a run that vacuums them all and one that mops them all; so it
+    does in one room if thorough, as the robot has one number of passes for both.  Not for rooms the robot is
+    carried to, nor without a base (`has_base`) to fit the mop at.
+    """
     if not req.rooms:
         raise PlanError("no rooms given")
     d = config.defaults
+    mode = req.mode or d.mode
+    if req.thorough and mode == "vac":
+        raise PlanError("thorough is for mopping, and this only vacuums")
     try:
         settings = Settings(
-            mode=req.mode or d.mode,
+            mode=mode,
             suction=req.suction if req.suction is not None else d.suction,
-            water=req.water if req.water is not None else d.water,
-            passes=req.passes if req.passes is not None else d.passes,
+            water=req.water if req.water is not None else WATER_MAX if req.thorough else d.water,
+            passes=req.passes if req.passes is not None else max(2, d.passes) if req.thorough else d.passes,
         )
         rooms: list[Room] = []
         for token in req.rooms:
@@ -125,4 +147,15 @@ def plan(req: JobRequest, table: RoomTable, config: Config, warnings: list[str] 
     items = [(r, settings) for r in rooms if not (r.carry_in or r.carry_out)]
     if not items:
         return carried
-    return carried + ([Run([i]) for i in items] if req.sequential else [Run(items)])
+    groups = [[i] for i in items] if req.sequential else [items]
+    runs = []
+    for g in groups:
+        if mode == "vac_then_mop" and has_base and (req.thorough or (config.split_passes and len(g) > 1)):
+            vacuum = dataclasses.replace(
+                settings, mode="vac", passes=req.passes if req.passes is not None else d.passes
+            )
+            runs.append(Run([(r, vacuum) for r, _ in g]))
+            runs.append(Run([(r, dataclasses.replace(settings, mode="mop")) for r, _ in g]))
+        else:
+            runs.append(Run(g))
+    return carried + runs

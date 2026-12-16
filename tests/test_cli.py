@@ -42,6 +42,11 @@ def test_modes_exclusive():
         parse("clean", "--vac", "--mop", "kitchen")
 
 
+def test_thorough():
+    assert request_from_args(parse("clean", "--thorough", "kitchen")).thorough
+    assert not request_from_args(parse("clean", "kitchen")).thorough
+
+
 def test_render_map(tmp_path, capsys):
     import json
 

@@ -29,6 +29,8 @@
   button.stop { background: var(--stop); color: #fff; border: none; width: 100%; font-size: 1.2rem; font-weight: 600; min-height: 64px; }
   button:disabled { opacity: .5; cursor: default; }
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #thoroughbox { display: block; margin-top: 10px; }
+  #thoroughbox:has(:disabled) { opacity: .5; }
   #status .big { font-size: 1.3rem; font-weight: 600; }
   #status .sub { color: var(--muted); }
   #job { margin-top: 6px; }
@@ -83,6 +85,7 @@
     <div id="rooms"></div>
     <h2>Mode</h2>
     <div class="modes" id="modes"></div>
+    <label id="thoroughbox"><input type="checkbox" id="thorough"> Thorough: mop twice, with extra water</label>
     <button class="primary" id="start" disabled>Start</button>
   </section>
 

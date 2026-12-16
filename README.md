@@ -113,6 +113,7 @@ list of options.
 ```
 opentapovac clean kitchen "outer hall"      # one run, rooms in this order
 opentapovac clean --mop --sequential hall 6 # one run per room
+opentapovac clean --thorough kitchen        # mop twice, with extra water
 opentapovac status | stop | home | rooms | log
 opentapovac answer done                     # "carry the robot into ..."
 opentapovac map map.png                     # map with the last 12 h of tracks
@@ -136,10 +137,16 @@ is skipped or the robot makes no progress for five minutes.  After a
 relocation, a "position found" line says which room the robot now
 thinks it is in.
 
+"Vacuum then mop" in several rooms goes out as two runs, one that
+vacuums all the rooms and one that mops them all: left to one run, the
+robot has vacuumed only the first room.  `split_passes: false` in the
+config turns this off.  `--thorough` ("Thorough" on the web page,
+`thorough: true` in a preset) mops twice, with the most water.
+
 When the robot ends a run without its mop pass, the mopping is sent
 once more; when it leaves a run unfinished, the job asks whether to send
-it again.  Not with the battery low or the water tank empty.
-`redo_missed: false` in the config turns this off.
+it again.  Nothing is sent again with the battery low or the water tank
+empty.  `redo_missed: false` in the config turns it all off.
 
 Lost on the way home ("dock not found"), the robot is guided room by
 room along the configured route (`waypoints: {home_route: [...]}`, or a

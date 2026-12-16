@@ -130,7 +130,8 @@ Rules, all from config:
 * Stairs (3) refused without `--force`.
 * Vac-then-mop across several rooms: in the one such run so far
   (bedroom 1 + kitchen, 2026-09-25, same `clean_type` 3 for both) the
-  robot vacuumed both rooms, then mopped both.  Mixed `clean_type`s per
+  robot vacuumed both rooms, then mopped both; later ones vacuumed only
+  the first (see "two runs" in §9).  Mixed `clean_type`s per
   room are robot test 2 in the old spec, still to do.
 
 Human waits have a timeout (config).  On timeout the job keeps waiting
@@ -306,6 +307,11 @@ Where the build differs from the text above:
   Not with the battery under 30 % or, for mopping, the water tank
   empty.  A skipped vacuum pass is only warned about: the floor is
   mopped by then.
+* **Vacuum then mop in several rooms is two runs** (`split_passes`), as
+  in one run only the first room was vacuumed, several times on
+  2026-12-16; why is unknown (two rooms were, on 2026-09-25).  Thorough
+  splits one room, too: the robot has one `clean_number` for both passes.
+  Not for carry rooms or without a base.
 * **Lost on the way home** (err 21, standing in standby): at once, no
   `Home()` retry first, the robot goes by `gotoPoint` to a floor spot in
   each room of the home route, then gets `setSwitchCharge`.  The room it
