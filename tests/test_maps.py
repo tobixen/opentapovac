@@ -1017,3 +1017,73 @@ async def test_nothing_to_wait_for_without_a_map_with_a_base(config, events):
     await engine.run(JobRequest(rooms=["loft"], map="attic"))
     assert "carry_home" in codes(events)
     assert "carry_wait" not in codes(events)
+
+
+async def test_map_list_while_relocating_forgets_no_map(config, events):
+    """Put down after a lift, the robot lists fewer maps until it has found itself (2026-12-16)."""
+    engine, robot = two_maps(config, events, [1])
+    await engine.refresh_rooms()
+    whole = robot.map_info_reply
+    robot.map_info_reply = {**whole, "current_map_id": 0, "map_list": whole["map_list"][1:]}
+    robot.relocating = True
+    await engine.status()
+    assert {m.id for m in engine.book} == {HOUSE, ATTIC}
+    assert engine.map_id == HOUSE
+    robot.relocating = False
+    await engine.status()
+    assert {m.id for m in engine.book} == {HOUSE, ATTIC}  # it may have found itself between the two questions
+    await engine.status()
+    assert {m.id for m in engine.book} == {ATTIC}  # gone for good
+
+
+async def test_maps_are_not_forgotten_when_the_robot_does_not_say_whether_it_relocates(config, events):
+    engine, robot = two_maps(config, events, [1])
+    await engine.refresh_rooms()
+    whole = robot.map_info_reply
+    robot.map_info_reply = {**whole, "map_list": whole["map_list"][1:]}
+    robot.fail = {"getCleanStatus": "timeout"}
+    for _ in range(3):
+        await engine._read_maps()
+    assert {m.id: len(m.rooms) for m in engine.book} == {HOUSE: 3, ATTIC: 1}
+
+
+async def test_missing_now_and_then_is_not_gone(config, events):
+    engine, robot = two_maps(config, events, [1])
+    await engine.refresh_rooms()
+    whole = robot.map_info_reply
+    for _ in range(3):
+        robot.map_info_reply = {**whole, "map_list": whole["map_list"][1:]}
+        await engine._read_maps()
+        robot.map_info_reply = whole
+        await engine._read_maps()
+    assert {m.id for m in engine.book} == {HOUSE, ATTIC}
+
+
+async def test_map_switch_while_relocating_is_seen(config, events):
+    engine, robot = two_maps(config, events, [0])
+    await engine.refresh_rooms()
+    whole = robot.map_info_reply
+    robot.map_info_reply = {**whole, "map_list": whole["map_list"][1:]}
+    robot.relocating = True
+    await engine.switch_map(ATTIC)
+    assert engine.map_id == ATTIC
+    assert {m.id for m in engine.book} == {HOUSE, ATTIC}
+
+
+async def test_map_without_pixels_says_to_try_again(config, events):
+    engine, robot = two_maps(config, events, [1])
+    await engine.map_png()
+    robot.map_data_reply = {k: v for k, v in robot.map_data_reply.items() if k != "map_data"}
+    with pytest.raises(RobotError, match="try again"):
+        await engine.map_png(refresh=True)
+    assert (await engine.map_png()).startswith(b"\x89PNG")  # the one from before
+
+
+async def test_job_while_relocating_knows_that_the_map_is_locked(config, events):
+    engine, robot = two_maps(config, events, [16, 1, 4, 16])
+    await engine.refresh_rooms()
+    whole = robot.map_info_reply
+    robot.map_info_reply = {**whole, "map_list": whole["map_list"][1:]}
+    robot.relocating = True
+    job = await engine.run(JobRequest(rooms=["kitchen"], mode="vac"))
+    assert job.state == "done", job.message

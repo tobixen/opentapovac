@@ -156,6 +156,8 @@ class Engine:
             self.book.unplaced = rooms
         #: the current map when the robot was last asked; it can be changed in the app
         self.map_id: int | None = None
+        #: known maps that were not in the robot's last list
+        self._missing: set[int] = set()
         self.clock, self.sleep = clock, sleep
         self.job: Job | None = None
         self.jobs: dict[str, Job] = {}
@@ -237,15 +239,33 @@ class Engine:
             if problem not in self._route_warned:
                 self._route_warned.add(problem)
                 self._emit("warn", problem, "config")
-        if info.get("current_map_id") != self.map_id:
+        self._note_current(info.get("current_map_id"))
+
+    def _note_current(self, map_id: int | None) -> None:
+        if map_id != self.map_id:
             if self.map_id is not None:  # else just started
                 self._set_floor(ran=False)
-            self.map_id, self._map = info.get("current_map_id"), None
+            self.map_id, self._map = map_id, None
             # read while another map was the current one, it lacks the base's position (2026-12-16)
             self._map_data.pop(self.map_id, None)
 
     async def _read_maps(self) -> dict[str, Any]:
         info = await self.robot.map_info()
+        listed = {m.get("map_id") for m in info.get("map_list") or []}
+        missing = {m.id for m in self.book} - listed
+        if missing or (len(self.book) and info.get("current_map_id") not in listed):
+            # put down after a lift, it lists fewer until it has found itself (2026-12-16): keep what is known,
+            # until it says that it isn't relocating, and the same maps were missing the last time too
+            try:
+                settled = not (await self.robot.clean_status()).get("is_relocating")
+            except RobotError:
+                settled = False
+            gone, self._missing = settled and missing <= self._missing, missing if settled else set()
+            if not gone:
+                if self.book.get(info.get("current_map_id")) is not None:
+                    self._note_current(info["current_map_id"])
+                return info
+        self._missing = set()
         self._note_maps(info)
         return info
 
@@ -1292,7 +1312,8 @@ class Engine:
         current = target.id if target else info.get("current_map_id")
         maps = [m for m in info.get("map_list", []) if m.get("map_id") == current]
         problems = []
-        if not (maps and maps[0].get("map_locked")):
+        known = self.book.get(current)  # the list may lack it while the robot relocates
+        if not (maps[0].get("map_locked") if maps else known is not None and known.locked):
             problems.append("the map is not locked")
         if info.get("auto_change_map"):
             problems.append("auto_change_map is on")
@@ -1808,8 +1829,8 @@ class Engine:
             map_id = self.map_id
         if map_id not in self._map_data or fresh:
             md = await self.robot.map_data(map_id)
-            if "map_data" not in md:  # seen on a second floor
-                raise RobotError("the robot has no map of where it is")
+            if "map_data" not in md:  # seen on a second floor, and for a minute after being lifted and put down
+                raise RobotError("it is still finding its place on the map, so the map can't be read: try again soon")
             self._set_rooms(map_id, md)
             self._map_data[map_id] = md
         return self._map_data[map_id]

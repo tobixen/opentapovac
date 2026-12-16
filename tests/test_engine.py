@@ -1936,9 +1936,9 @@ async def test_map_without_pixels_is_an_error_and_not_kept(config, events):
     robot = FakeRobot()
     robot.map_data_reply = {k: v for k, v in make_map().items() if k != "map_data"}
     engine, _ = make_engine(config, events, robot)
-    with pytest.raises(RobotError, match="no map"):
+    with pytest.raises(RobotError, match="finding its place"):
         await engine.goto((300, 200))
-    with pytest.raises(RobotError, match="no map"):
+    with pytest.raises(RobotError, match="finding its place"):
         await engine.map_png()
     robot.map_data_reply = make_map()
     assert (await engine.map_png()).startswith(b"\x89PNG")
