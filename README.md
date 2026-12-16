@@ -95,6 +95,13 @@ human_wait_timeout: 15m      # then an alert; it keeps waiting
 ```
 
 Room names come from the robot; `opentapovac rooms --refresh` reads them.
+With several maps (floors), the above is for the one with the base; the
+others go by their name in the app:
+
+```yaml
+maps:
+  attic: {rooms: {1: {aliases: [junk room]}}, defaults: {mode: vac}}
+```
 The poll interval and the monitor's timeouts can be set under `monitor:`
 (see `src/opentapovac/config.py`).
 
@@ -109,6 +116,7 @@ opentapovac clean --mop --sequential hall 6 # one run per room
 opentapovac status | stop | home | rooms | log
 opentapovac answer done                     # "carry the robot into ..."
 opentapovac map map.png                     # map with the last 12 h of tracks
+opentapovac clean --map attic 1             # on another floor, see below
 opentapovac goto hall | goto 4100 3000      # send it to a room or a point (mm)
 opentapovac pause | resume
 opentapovac serve                           # the daemon and the web page
@@ -146,6 +154,21 @@ alert asks for it to be carried back; once lifted and put down it is
 sent on home.  Carried onto the base, it is left be.  Resumed by hand
 instead (its button, the app, or Home here), it is not paused again on
 that trip.
+
+### Several floors
+
+Each of the robot's maps has its own rooms, and a job is for one map.
+For a map without the base ("delete dock" on it in the app), the job
+switches the robot to that map and asks someone to carry it there; press
+"done" once it is put down.  The run is over when the robot stands still.
+There is no base to wash the mop or fit it at, so the mode is "vacuum and
+mop" unless told otherwise, the mop should be wet when it leaves the
+base, and "vacuum then mop" takes `--force`.
+
+Back on the base the map is switched back, whoever carried the robot and
+whoever started the run.  A job for the house, sent while the robot is
+elsewhere, asks for it to be carried to the base first.  `opentapovac
+use-map NAME`, or "Use this map" on the web page, switches by hand.
 
 ## The web page
 
@@ -197,7 +220,7 @@ carried (`pause_for_carry: false` turns this off).
 
 Before a run the robot's map must be locked and "auto change map" off,
 since a bad relocation can otherwise overwrite the map; `--force` skips
-that check.
+that check.  The web page has a "Lock" button for an unlocked map.
 
 ## Are you using this?  Please say so
 

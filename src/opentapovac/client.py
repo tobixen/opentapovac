@@ -70,6 +70,9 @@ class DaemonClient:
     async def rooms(self, refresh: bool = False) -> dict[str, Any]:
         return await self._call("POST", "/rooms/refresh") if refresh else await self._call("GET", "/rooms")
 
+    async def use_map(self, map_id: int) -> dict[str, Any]:
+        return await self._call("POST", f"/maps/{map_id}/use")
+
     async def map_png(self, refresh: bool = False, max_age: float | None = None) -> bytes:
         """`max_age`: hours of tracks to show (0: all; None: the daemon's default)."""
         if refresh:

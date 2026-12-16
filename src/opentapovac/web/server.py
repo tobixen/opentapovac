@@ -22,6 +22,7 @@ from .. import __version__
 from ..engine import MAP_MAX_AGE, AnswerError, Engine, JobRequest, PlanError
 from ..payloads import MODE_LABELS
 from ..robot import RobotError
+from ..rooms import RoomTable
 from ..tracks import KINDS
 
 ENGINE: web.AppKey[Engine] = web.AppKey("engine", Engine)
@@ -114,8 +115,12 @@ async def ping(request: web.Request) -> web.Response:
 @routes.get("/rooms")
 async def rooms(request: web.Request) -> web.Response:
     engine = request.app[ENGINE]
-    if not len(engine.rooms):
-        await engine.refresh_rooms()
+    if not engine.rooms_known():
+        try:
+            await engine.refresh_rooms()
+        except RobotError:
+            if not len(engine.rooms):
+                raise
     return web.json_response(_rooms(engine))
 
 
@@ -127,17 +132,55 @@ async def rooms_refresh(request: web.Request) -> web.Response:
 
 
 def _rooms(engine: Engine) -> dict:
+    """The rooms of every map (`maps`); `rooms`, `presets` and `default_mode` are those of the map with the base."""
     c = engine.config
+    home = engine.book.home
     return {
-        "rooms": [
-            {"id": r.id, "label": r.label, "forbidden": r.forbidden, "carry_in": r.carry_in, "carry_out": r.carry_out}
-            for r in engine.rooms
-        ],
+        "rooms": _room_list(home.rooms if home else engine.rooms),
         "presets": c.presets,
         "modes": MODE_LABELS,
         "default_mode": c.defaults.mode,
         "timezone": c.timezone,
+        "maps": [
+            {
+                "id": m.id,
+                "label": m.label,
+                "has_base": m.has_base,
+                "locked": m.locked,
+                "current": m.id == engine.map_id,
+                "rooms": _room_list(m.rooms),
+                "presets": m.config.presets,
+                "default_mode": m.config.defaults.mode,
+            }
+            for m in sorted(engine.book, key=lambda m: not m.has_base)
+        ],
     }
+
+
+def _room_list(rooms: RoomTable) -> list[dict]:
+    return [
+        {"id": r.id, "label": r.label, "forbidden": r.forbidden, "carry_in": r.carry_in, "carry_out": r.carry_out}
+        for r in rooms
+    ]
+
+
+def _map_id(request: web.Request) -> int | None:
+    """`?map=ID`; None: the current map."""
+    v = request.query.get("map")
+    if v is None:
+        return None
+    if not v.isdigit():
+        raise PlanError(f"map: not a map id: {v!r}")
+    return int(v)
+
+
+@routes.post(r"/maps/{id:\d+}/{what:use|lock}")
+async def map_command(request: web.Request) -> web.Response:
+    """`use`: make it the robot's current map; `lock`: protect it from being overwritten."""
+    engine = request.app[ENGINE]
+    do = engine.switch_map if request.match_info["what"] == "use" else engine.lock_map
+    await do(int(request.match_info["id"]), by=_who(request))
+    return web.json_response(_rooms(engine))
 
 
 @routes.post("/jobs")
@@ -202,7 +245,9 @@ async def resume(request: web.Request) -> web.Response:
 
 @routes.post("/goto")
 async def goto(request: web.Request) -> web.Response:
-    """`{"x": mm, "y": mm}` in the map's frame, or `{"room": name}`: send the robot there."""
+    """`{"x": mm, "y": mm}` in the map's frame, or `{"room": name}`: send the robot there.
+
+    `"map": ID`: refused unless it is the current one."""
     try:
         body = await request.json()
     except json.JSONDecodeError:
@@ -210,19 +255,22 @@ async def goto(request: web.Request) -> web.Response:
     if not isinstance(body, dict):
         return _error(400, "body must be a JSON object")
     engine = request.app[ENGINE]
+    map_id = body.get("map")
+    if map_id is not None and (not isinstance(map_id, int) or isinstance(map_id, bool)):
+        return _error(400, "map must be a map id")
     if "room" in body:
-        point = await engine.goto(room=str(body["room"]), by=_who(request))
+        point = await engine.goto(room=str(body["room"]), by=_who(request), map_id=map_id)
     else:
         x, y = body.get("x"), body.get("y")
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (x, y)):
             return _error(400, 'goto takes {"x": mm, "y": mm} (integers) or {"room": name}')
-        point = await engine.goto((x, y), by=_who(request))
+        point = await engine.goto((x, y), by=_who(request), map_id=map_id)
     return web.json_response({"ok": True, "point": list(point)})
 
 
 @routes.get("/map.json")
 async def map_json(request: web.Request) -> web.Response:
-    return web.json_response(await request.app[ENGINE].map_geometry())
+    return web.json_response(await request.app[ENGINE].map_geometry(_map_id(request)))
 
 
 @routes.get("/status")
@@ -256,7 +304,7 @@ async def events(request: web.Request) -> web.StreamResponse:
 
 @routes.get("/map.png")
 async def map_png(request: web.Request) -> web.Response:
-    """`max_age`: hours of tracks to show (0: all, default 12); `show`: of the kinds vac,mop,move (default all)."""
+    """`map`: the map's id (default: the current one); `max_age`: hours of tracks to show (0: all, default 12); `show`: of the kinds vac,mop,move (default all)."""
     q = request.query
     try:
         hours = float(q["max_age"]) if "max_age" in q else MAP_MAX_AGE / 3600
@@ -265,13 +313,13 @@ async def map_png(request: web.Request) -> web.Response:
     if not 0 <= hours < math.inf:
         return _error(400, f"max_age: not a number of hours: {q['max_age']!r}")
     show = set(q["show"].split(",")) & KINDS if "show" in q else KINDS
-    png = await request.app[ENGINE].map_png(max_age=hours * 3600 or None, show=show)
+    png = await request.app[ENGINE].map_png(max_age=hours * 3600 or None, show=show, map_id=_map_id(request))
     return web.Response(body=png, content_type="image/png")
 
 
 @routes.post("/map/refresh")
 async def map_refresh(request: web.Request) -> web.Response:
-    await request.app[ENGINE].map_png(refresh=True)
+    await request.app[ENGINE].map_png(refresh=True, map_id=_map_id(request))
     return web.json_response({"ok": True})
 
 

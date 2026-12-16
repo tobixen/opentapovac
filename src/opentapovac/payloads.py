@@ -33,6 +33,16 @@ RESUME = {"pause": False}
 HOME = {"switch_charge": True}
 
 
+def map_payload(map_id: int) -> dict[str, Any]:
+    """`setMapInfo` making a map the current one, from the app."""
+    return {"current_map_id": map_id}
+
+
+def lock_payload(map_id: int) -> dict[str, Any]:
+    """`setMapInfo` locking a map against being overwritten (docs/protocol.md)."""
+    return {"map_list": [{"map_id": map_id, "map_locked": True}]}
+
+
 def goto_payload(x: int, y: int) -> dict[str, Any]:
     """`gotoPoint`, from the app (`GotoPointParams`): a point in the mm frame of `getMapData`."""
     return {"switch": True, "point": [x, y]}

@@ -51,6 +51,8 @@ CHARGING = {5, 6}
 DRYING = 16
 #: in or at the base: charging, emptying dust, mop washing/fitting/removing, cutting hair, drying
 AT_BASE = {5, 6, 9, 15, 16, 17, 18, 19}
+#: not going anywhere, and not on the base: standby, sleeping
+STANDING = {0, 8}
 GOING_HOME = 4
 CLEANING = 1
 #: the question for a robot lifted into standby (err 4)
@@ -120,7 +122,7 @@ class MonitorParams:
 class IdleWatch:
     """True once the robot is idle: drying (16), or charging/charged held for `settle` s.
 
-    Standby without an error (0, seen with the base unpowered) also counts once
+    Standby or sleep without an error (0, seen with the base unpowered, or 8) also counts once
     it has held for `settle` s, unless `standby_ok` is off; `standby` then tells
     the caller.  Before a send that is right; during a run it is not, since the
     robot also stands in standby off the dock (at a doorstep, say).
@@ -134,7 +136,7 @@ class IdleWatch:
     def feed(self, o: Observation) -> bool:
         if o.status == DRYING:
             return True
-        self.standby = self.standby_ok and o.status == 0 and not o.errors
+        self.standby = self.standby_ok and o.status in STANDING and not o.errors
         if o.status in CHARGING or self.standby:
             if self._since is None:
                 self._since = o.t
@@ -171,6 +173,7 @@ class Monitor:
         carry_out: bool = False,
         vacuum_first: bool = False,
         mop_expected: bool = False,
+        has_base: bool = True,
     ):
         self.sent_at = sent_at
         self.p = params
@@ -179,6 +182,8 @@ class Monitor:
         self.vacuum_first = vacuum_first
         #: some room of the run is to be mopped
         self.mop_expected = mop_expected
+        #: a map without a base: the robot ends a run by standing still where it started
+        self.has_base = has_base
         #: once done: what the robot left undone, "unfinished" or "mop"
         self.missed: list[str] = []
         self._pass: str | None = None  # vacuum, mop
@@ -209,7 +214,7 @@ class Monitor:
         self._relocating = False
         self._mapping = False
         self._standby_since: float | None = None
-        self._idle = IdleWatch(params.settle, standby_ok=False)
+        self._idle = IdleWatch(params.settle, standby_ok=not has_base)
         self._base_since: float | None = None  # back at the base without having cleaned
 
     def step(self, o: Observation) -> list[Event]:
@@ -256,7 +261,7 @@ class Monitor:
             self._lost_dock = True
         elif o.status == CLEANING:
             self._lost_dock = False
-        if o.status == 0 and self.ask is None:
+        if (o.status == 0 or (not self.has_base and o.status in STANDING)) and self.ask is None:
             if self._standby_since is None:
                 self._standby_since = o.t
             elif o.t - self._standby_since > self.p.gave_up_after:
@@ -278,7 +283,8 @@ class Monitor:
         if self._idle.feed(o) and self._left_dock:
             self.phase = "done"
             at = f" (the robot says {self._percent} % done)" if self._percent is not None else ""
-            ev.append(Event("info", "done", f"run finished, robot is back on the dock{at}"))
+            where = "is back on the dock" if self.has_base else "stands still (no base on this map)"
+            ev.append(Event("info", "done", f"run finished, robot {where}{at}"))
             if self._lost_dock and self._lost_at == 100:
                 pass  # lost on the way home from a finished run: nothing left undone
             elif self._lost_dock:
@@ -375,7 +381,7 @@ class Monitor:
             self._carried, self._steady_since = True, None
         self.ask, self._lifted = None, False
         self._standby_since = None
-        self._idle = IdleWatch(self.p.settle, standby_ok=False)
+        self._idle = IdleWatch(self.p.settle, standby_ok=not self.has_base)
 
     def _check_due(self, o: Observation) -> None:
         if not self._carried:

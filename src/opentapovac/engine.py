@@ -22,8 +22,20 @@ from . import mapimg
 from .codes import error_text, status_text
 from .config import Config
 from .events import EventLog
-from .monitor import AT_BASE, CLEANING, GOING_HOME, Ask, HomeGuide, IdleWatch, Monitor, MonitorParams, Observation
-from .payloads import HOME, PAUSE, RESUME, STOP, goto_payload, run_payload
+from .maps import MapBook, RobotMap
+from .monitor import (
+    AT_BASE,
+    CLEANING,
+    GOING_HOME,
+    STANDING,
+    Ask,
+    HomeGuide,
+    IdleWatch,
+    Monitor,
+    MonitorParams,
+    Observation,
+)
+from .payloads import HOME, PAUSE, RESUME, STOP, goto_payload, lock_payload, map_payload, run_payload
 from .plan import JobRequest, PlanError, Run, plan
 from .robot import Robot, RobotError
 from .robotclock import RobotClock
@@ -72,6 +84,8 @@ class Job:
     warnings: list[str] = field(default_factory=list)
     #: who submitted it (web: user, address, browser)
     by: str | None = None
+    #: the map its rooms are on; None until the robot has listed its maps
+    map_id: int | None = None
     _answer: asyncio.Future | None = field(default=None, repr=False)
 
     @property
@@ -96,6 +110,7 @@ class Job:
             "created": self.created,
             "finished": self.finished,
             "by": self.by,
+            "map": self.map_id,
         }
 
 
@@ -111,21 +126,28 @@ class Engine:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         self.robot, self.config, self.events = robot, config, events
-        self.rooms = rooms if rooms is not None else RoomTable.load(config.rooms_cache, config.rooms)
+        self.book = MapBook.load(config.maps_cache, config)
+        if rooms is not None:
+            self.book.unplaced = rooms
+        #: the current map when the robot was last asked; it can be changed in the app
+        self.map_id: int | None = None
         self.clock, self.sleep = clock, sleep
         self.job: Job | None = None
         self.jobs: dict[str, Job] = {}
         #: jobs waiting for the current one; the next starts only when it is done (not stopped or failed)
         self.queue: list[Job] = []
         self._task: asyncio.Task | None = None
-        #: the robot's map, fetched once and on refresh; the tracks are drawn on it per request
-        self._map_data: dict[str, Any] | None = None
+        #: the robot's maps by id, fetched once and on refresh; the tracks are drawn on them per request
+        self._map_data: dict[int, dict[str, Any]] = {}
         self.records = CleanRecords(config.clean_records_file)
         #: the track of the last job or app run, being recorded
         self.track: Track | None = self._last_track()
         self._track_failed = False
         #: the watcher follows the robot outside jobs
         self._watching = False
+        #: the robot may be on a map without a base, left there by a job or before this engine started:
+        #: on the base, the map is switched back; the failure to is said once
+        self._away, self._away_told = True, False
         #: the status at the watcher's last look outside jobs; when a command was last sent from here
         self._watch_status: int | None = None
         self._commanded_at: float | None = None
@@ -152,8 +174,60 @@ class Engine:
 
     # --- planning ---
 
+    @property
+    def rooms(self) -> RoomTable:
+        """The rooms of the current map, or of the one with the base while that isn't known."""
+        m = self.book.get(self.map_id) or self.book.home
+        return self._table(m)
+
+    def _table(self, m: RobotMap | None) -> RoomTable:
+        """A map's rooms; for the one with the base, those of the old cache until they have been read."""
+        if m is None or (m.has_base and not len(m.rooms)):
+            return self.book.unplaced or (m.rooms if m else RoomTable([], {}))
+        return m.rooms
+
+    def rooms_known(self) -> bool:
+        """The robot has listed its maps, and the rooms of every one have been read."""
+        return self.map_id is not None and not self.book.old_cache and all(len(m.rooms) for m in self.book)
+
+    def _note_maps(self, info: dict[str, Any]) -> None:
+        """Take over what the robot says about its maps (`getMapInfo`)."""
+        self.book.note(info)
+        for problem in self.book.problems():
+            if problem not in self._route_warned:
+                self._route_warned.add(problem)
+                self._emit("warn", problem, "config")
+        if info.get("current_map_id") != self.map_id:
+            self.map_id, self._map = info.get("current_map_id"), None
+            # read while another map was the current one, it lacks the base's position (2026-12-16)
+            self._map_data.pop(self.map_id, None)
+
+    async def _read_maps(self) -> dict[str, Any]:
+        info = await self.robot.map_info()
+        self._note_maps(info)
+        return info
+
+    def _has_base(self) -> bool:
+        m = self.book.get(self.map_id)
+        return m is None or m.has_base
+
+    def _job_map(self, req: JobRequest) -> RobotMap | None:
+        """The map a request is for; None: the one with the base, not known yet."""
+        if req.map is None:
+            return self.book.home
+        m = self.book.find(req.map)
+        if m is None:
+            known = ", ".join(m.label for m in self.book)
+            raise PlanError(f"the robot has no map {req.map!r} (known: {known or 'none'})")
+        return m
+
     def plan(self, req: JobRequest, warnings: list[str] | None = None) -> list[Run]:
-        return plan(req, self.rooms, self.config, warnings)
+        m = self._job_map(req)
+        if m is None:
+            return plan(req, self.rooms, self.config, warnings)
+        if not m.has_base and (req.mode or m.config.defaults.mode) == "vac_then_mop" and not req.force:
+            raise PlanError(f"{m.label} has no base to fit the mop at between vacuuming and mopping (force to try)")
+        return plan(req, self._table(m), m.config, warnings)
 
     def _last_track(self) -> Track | None:
         files = sorted(self.config.tracks_dir.glob("*.json"), key=lambda f: f.stat().st_mtime)
@@ -176,10 +250,17 @@ class Engine:
         `by`: who sent it, for the log.
         """
         async with self._submit_lock:  # the room refresh awaits; two submits must not both start
-            if not len(self.rooms):
+            # ask the robot only if need be: a Stop meanwhile would not find this job
+            m = self.book.home if req.map is None else self.book.find(req.map)
+            if (m is None and req.map is not None) or not len(self._table(m)):
                 await self.refresh_rooms()
+            elif self.book.old_cache:
+                with contextlib.suppress(RobotError):  # then by what is known
+                    await self.refresh_rooms()
             warnings: list[str] = []
             job = Job(req, self.plan(req, warnings), warnings=warnings, by=by)
+            if (m := self._job_map(req)) is not None:
+                job.map_id = m.id
             self.jobs[job.id] = job
             if self.busy:
                 self.queue.append(job)
@@ -236,7 +317,7 @@ class Engine:
             self._emit("warn", w, "plan_warning", job)
         try:
             await self._preflight(job)
-            await self._load_map()
+            self._map = None
             for i, run in enumerate(job.runs):
                 job.step = i + 1
                 missed, ended = await self._run_once(job, run)
@@ -244,6 +325,9 @@ class Engine:
                 if redo is not None and ended and await self._may_redo(job, redo, missed):
                     job.message = ""
                     await self._run_once(job, redo, again=True)  # once: what it misses now is only reported
+            if not self._has_base() and not self.queue:
+                msg = "the robot can be carried back to the base; the map is switched once it is there"
+                self._emit("alert", msg, "carry_home", job)
             job.state = "done"
             self._emit("info", f"job {job.id} done", "job_done", job)
         except asyncio.CancelledError:
@@ -259,8 +343,11 @@ class Engine:
         finally:
             job.question = job._answer = None
             job.finished = datetime.now(UTC).isoformat(timespec="seconds")
-            # the robot may still be busy (mop wash, a stuck run): the watcher follows it from here
-            self._watching = True
+            # the robot may still be busy (mop wash, a stuck run): the watcher follows it from here, but not
+            # into the track of the job before, if this one never got to send its run
+            if self.track is not None and self.track.path == self.config.tracks_dir / f"{job.id}.json":
+                self._watching = True
+            self._away |= not self._has_base()
             self._next_job(job)
 
     async def _run_once(self, job: Job, run: Run, again: bool = False) -> tuple[list[str], bool]:
@@ -270,14 +357,27 @@ class Engine:
         really ended: a new clean record.  A charge mid-run held longer than
         `settle` looks like the end to the monitor, but leaves no record.
         """
+        await self._change_floor(job)
         await self._wait_idle(job)
+        await self._read_maps()  # the wait may have been long, and the map can be switched in the app
+        if job.map_id is not None and self.map_id != job.map_id:
+            raise JobFailed("the robot's map was switched meanwhile: its rooms are not the ones of this job")
+        if self._map is None:
+            await self._load_map()
         path = self.config.tracks_dir / f"{job.id}.json"
         if self.track is None or self.track.path != path:  # from its first send: before it, the last one's tail
-            self.track, self._track_failed = Track(path), False
+            self.track, self._track_failed = Track(path, map_id=self.map_id), False
         await self._send(job, run, again)
         missed = await self._follow(job, run)
         await self._poll_track(job)
-        return missed, bool(await self._fetch_records(job))
+        ended = bool(await self._fetch_records(job))
+        if not ended and not self._has_base():  # standing still is all that says it is over
+            await self.sleep(self.config.poll_interval)
+            ended = bool(await self._fetch_records(job))
+            if not ended:
+                job.message = "the robot stands still, but has no record of a finished run: it may have stopped early"
+                self._emit("alert", job.message, "no_record", job)
+        return missed, ended
 
     def _redo_run(self, run: Run, missed: list[str]) -> Run | None:
         """The run again: all of it if unfinished, the rooms to be mopped as mop only if the mop pass was missed."""
@@ -334,7 +434,7 @@ class Engine:
 
     def _dock_room(self) -> Room | None:
         """The room the base stands in, from the map; None if the map doesn't say, or two rooms are near."""
-        xy = (self._map or {}).get("real_charge_coor", [0, 0])[:2]
+        xy = ((self._map or {}).get("real_charge_coor") or [0, 0])[:2]
         if not any(xy):
             return None
         try:
@@ -375,7 +475,7 @@ class Engine:
                     msg = f"carried, but it did not take the command to go on home: {e}"
                     self._emit("alert", msg, "resume_failed", job)
             return
-        if o.status != GOING_HOME or (self._guide is not None and not self._guide.done):
+        if not self._has_base() or o.status != GOING_HOME or (self._guide is not None and not self._guide.done):
             self._homing = None
             return
         if self._map is None:
@@ -446,7 +546,7 @@ class Engine:
 
     def _check_routes(self) -> None:
         """Warn about home-route rooms the robot doesn't have, or that are forbidden; once per problem."""
-        if not len(self.rooms):
+        if not len(self.rooms) or not self._has_base():
             return
         routes = [("waypoints.home_route", self.config.home_route)]
         routes += [(f"{r.label}'s home_route", r.home_route) for r in self.rooms if r.home_route]
@@ -463,7 +563,8 @@ class Engine:
 
     def _may_guide(self, o: Observation) -> bool:
         """Lost (err 21) and standing still: not homing by itself (4), not lifted (err 4); once until the base."""
-        return 21 in o.errors and o.status == 0 and 4 not in o.errors and not self._guided
+        lost = 21 in o.errors and o.status == 0 and 4 not in o.errors
+        return lost and not self._guided and self._has_base()
 
     async def _start_guide(self, o: Observation, job: Job | None) -> None:
         self._guided = True
@@ -597,6 +698,11 @@ class Engine:
                 self._emit("warn", f"left the base {change}, {why}", "base_left")
         if status is not None:  # a reply without one: keep the last known
             self._watch_status = status
+        self._away |= was is not None and was not in AT_BASE
+        if status in AT_BASE and self._away:
+            await self._switch_to_home_map()
+            if self.busy:  # a job started meanwhile
+                return
         o = Observation.from_replies(self.clock(), vac)
         guiding = self._guide is not None and not self._guide.done
         active = guiding or (status not in (5, 6, 8, 16) and not (status == 0 and not errors))
@@ -609,6 +715,7 @@ class Engine:
             self.track, self._track_failed = Track(self.config.tracks_dir / name), False
             self._emit("info", f"robot is busy without a job ({status_text(status)}); recording its track", "app_run")
             await self._load_map()
+            self.track.map_id = self.map_id
         if active:
             await self._poll_track(None)
             await self._guide_step(o, None)
@@ -681,17 +788,14 @@ class Engine:
         self._emit("info", f"{why}: resumed", "resume", job)
         return self.clock()
 
-    async def _wait_carried_back(self, job: Job, room: Room) -> None:
-        """Stopped inside a room it can't leave: wait until it is seen on the base, or a human says to go on.
+    async def _wait_carried_back(self, job: Job, what: str) -> None:
+        """Stopped inside a room it can't leave, or on another floor: wait until it is seen on the base, or a human says to go on.
 
         Standing there it reads plain standby, which counts as idle: the next run would be sent from inside the room.
         It may head home by itself after the stop (docs/protocol.md), towards the doorstep it can't cross: then it is
         paused, once, and not after it was lifted, as a human sends it home then.
         """
-        text = (
-            f"carry the robot from {room.label} to the base (press its button if it doesn't charge there):"
-            " the job goes on once it is there"
-        )
+        text = f"{what} (press its button if it doesn't charge there): the job goes on once it is there"
         self._pose(job, Ask("carry_back", text, ["go on"]))
         posed_at, told = self.clock(), False
         handled = False  # lifted, or paused on its way home: leave it to the human
@@ -710,7 +814,8 @@ class Engine:
                 except RobotError as e:
                     self._emit("warn", f"poll failed: {e}", "poll_failed", job)
                     continue
-                await self._poll_track(job)
+                if self.track is not None and self.track.path == self.config.tracks_dir / f"{job.id}.json":
+                    await self._poll_track(job)
                 if o.status in AT_BASE:
                     self._carry_paused = False  # a resume could take it off again
                     self._emit("info", "carry back: seen on the base", "carried", job)
@@ -754,9 +859,102 @@ class Engine:
         await self._stop_run(job)
         raise JobFailed(f"the robot thinks it is in {where}, not {room.label} — stopped; check it in the app")
 
+    async def _ask_until(self, job: Job, q: Ask) -> str:
+        """Pose `q` and wait for the answer, however long it takes; an alert after `human_wait_timeout`."""
+        self._pose(job, q)
+        posed_at, told, fut = self.clock(), False, job._answer
+        try:
+            while fut is not None and not fut.done():
+                if not told and self.clock() - posed_at > self.config.human_wait_timeout:
+                    told = True
+                    self._emit("alert", f"nobody has answered: {q.text}", "ask_timeout", job)
+                await self.sleep(self.config.poll_interval)
+            return fut.result() if fut is not None else ""
+        finally:
+            self._unpose(job)
+
+    def _target_map(self, job: Job) -> RobotMap | None:
+        """The job's map, as the robot lists them now; None if it lists none with a base."""
+        if job.map_id is None:
+            job.map_id = self.book.home.id if self.book.home else None
+            return self.book.home
+        m = self.book.get(job.map_id)
+        if m is None:
+            raise JobFailed("the robot no longer has the map this job is for")
+        return m
+
+    async def _change_floor(self, job: Job) -> None:
+        """See to it that the robot is on the job's map: the map switched, and a human asked to carry the robot.
+
+        To a map without a base, the map is switched as the question goes up, so the robot has the right one
+        when it is put down there (and back again if nothing comes of it).  To the map with the base, once the
+        robot is seen on the base.
+        """
+        await self._read_maps()
+        target = self._target_map(job)
+        if target is None:
+            return
+        before = self.map_id
+        if target.has_base and before == target.id:
+            return
+        status = (await self.robot.vac_status()).get("status")
+        if target.has_base:
+            if status not in AT_BASE:
+                await self._wait_carried_back(job, f"next is {target.label}: carry the robot to the base")
+            await self._switch_map(target.id, job)
+            return
+        if before == target.id and status not in AT_BASE:
+            return  # there already
+        if status not in STANDING:
+            await self._wait_idle(job)
+        carried, self._away = False, True
+        try:
+            if before != target.id:
+                await self._switch_map(target.id, job)
+            text = (
+                f"carry the robot to {target.label} and put it down there (press its button if it complains),"
+                " then press done"
+            )
+            carried = await self._ask_until(job, Ask("change_floor", text, ["done", "cancel"])) == "done"
+        finally:
+            if not carried and before is not None and before != target.id:
+                with contextlib.suppress(RobotError):
+                    if (await self.robot.vac_status()).get("status") in AT_BASE:  # not if it was carried after all
+                        await self._switch_map(before, job)
+        if not carried:
+            raise JobFailed(f"cancelled: not carried to {target.label}")
+
+    async def _switch_map(self, map_id: int, job: Job | None = None, by: str | None = None) -> None:
+        """Make a map the current one, and read back that it is; RobotError if not."""
+        await self.robot.send("setMapInfo", map_payload(map_id))
+        await self._read_maps()
+        m = self.book.get(map_id)
+        label = m.label if m else str(map_id)
+        if self.map_id != map_id:
+            raise RobotError(f"the robot did not switch to the map {label}")
+        self._guide = self._homing = None
+        self._emit("info", f"map switched to {label}", "map_switched", job, by)
+
+    async def _switch_to_home_map(self) -> None:
+        """The robot came back to the base: its map is the right one now, whoever carried it."""
+        try:
+            await self._read_maps()
+            home = self.book.home
+            if home is not None and not self._has_base():
+                if self.busy:  # that job sees to the map
+                    return
+                await self._switch_map(home.id)
+            self._away = self._away_told = False
+        except RobotError as e:  # the next look tries again
+            if not self._away_told:
+                self._away_told = True
+                msg = f"on the base, but could not switch to the map with the base: {e}"
+                self._emit("alert", msg, "map_switch_failed")
+
     async def _preflight(self, job: Job) -> None:
-        info = await self.robot.map_info()
-        current = info.get("current_map_id")
+        info = await self._read_maps()
+        target = self._target_map(job)  # before anyone is asked to carry the robot there
+        current = target.id if target else info.get("current_map_id")
         maps = [m for m in info.get("map_list", []) if m.get("map_id") == current]
         problems = []
         if not (maps and maps[0].get("map_locked")):
@@ -818,7 +1016,8 @@ class Engine:
 
     async def _load_map(self) -> None:
         try:
-            self._map = await self.robot.map_data()
+            await self._read_maps()
+            self._map = await self.robot.map_data(self.map_id)
         except Exception:  # noqa: BLE001 — names rooms in the progress lines, places the home route
             self._map = None
         if self._map is not None and "map_data" not in self._map:  # seen on a second floor: no pixels
@@ -881,7 +1080,7 @@ class Engine:
                 await self._poll_track(None)
             if watch.feed(o):
                 self._watching = False  # this job follows it from here
-                if watch.standby:
+                if watch.standby and self._has_base():
                     self._emit("warn", "robot is in standby, not charging — is the base powered?", "standby", job)
                 return
             if self.clock() > deadline:
@@ -903,7 +1102,9 @@ class Engine:
         room = run.rooms[0]
         vacuum_first = run.items[0][1].mode == "vac_then_mop"
         mop_expected = any(s.mode != "vac" for _, s in run.items)
-        m = Monitor(self.clock(), self.params, room.label, run.carry_in, run.carry_out, vacuum_first, mop_expected)
+        carried = (run.carry_in, run.carry_out)
+        has_base = self._has_base()
+        m = Monitor(self.clock(), self.params, room.label, *carried, vacuum_first, mop_expected, has_base)
         self._guide = None
         probed_at = float("-inf")
         posed: Ask | None = None
@@ -928,7 +1129,7 @@ class Engine:
                             self._emit("warn", f"skipped {room.label}: stop sent", "skipped", job)
                         else:
                             self._emit("info", f"{room.label} done: stop sent", "room_done", job)
-                            await self._wait_carried_back(job, room)
+                            await self._wait_carried_back(job, f"carry the robot from {room.label} to the base")
                         return []
                     m.answer(choice)
                     if self._carry_paused:
@@ -1051,6 +1252,11 @@ class Engine:
     async def home(self, by: str | None = None) -> None:
         """Send the robot to the dock, ending the current job first: its monitor would take the trip
         home for the end of the run, and what it then finds missed could be sent again."""
+        if not self.busy:  # a job knows its map; asking would wait for what it has under way
+            with contextlib.suppress(RobotError):  # no answer: better a try than no way home
+                await self._read_maps()
+        if (m := self.book.get(self.map_id)) is not None and not m.has_base:
+            raise PlanError(f"{m.label} has no base to go home to: carry the robot back (Stop stops it)")
         await self._end_job()
         try:
             await self.robot.send("setSwitchCharge", HOME)
@@ -1084,14 +1290,23 @@ class Engine:
         self._emit("info", "resumed", "resume", by=by)
 
     async def goto(
-        self, point: tuple[int, int] | None = None, room: str | None = None, by: str | None = None
+        self,
+        point: tuple[int, int] | None = None,
+        room: str | None = None,
+        by: str | None = None,
+        map_id: int | None = None,
     ) -> tuple[int, int]:
         """Send the robot to a map point (mm), or to a spot in `room`; the point sent.
 
         `gotoPoint` is from the app; the robot followed it when sent from the
         app while lost on its way home, and from here (2026-09-28).  Only
-        points on the floor, outside no-go zones, are sent.
+        points on the floor, outside no-go zones, are sent.  `map_id`: the map the
+        point or room is meant on; it must be the current one.
         """
+        await self._read_maps()
+        if map_id is not None and map_id != self.map_id:
+            here, there = (m.label if (m := self.book.get(i)) else str(i) for i in (self.map_id, map_id))
+            raise PlanError(f"the robot is on the map {here}, not {there}")
         md = await self._robot_map()  # also fills the room table on a fresh install
         if room is not None:
             try:
@@ -1106,7 +1321,10 @@ class Engine:
             where = str(tuple(point))
         if not mapimg.is_floor(md, point):
             raise PlanError(f"{where} is not on the floor (a wall, unknown, a no-go zone or off the map)")
+        on = self.map_id
         await self._end_job()  # a human steers now; as in home()
+        if self.map_id != on:  # the job had switched it for a carry, and switched it back
+            raise PlanError("the job has ended, and the robot's map was switched back with it: try again")
         await self.robot.send("gotoPoint", goto_payload(*point))
         self._commanded_at = self.clock()
         self._emit("info", f"sent to {where} (gotoPoint)", "goto", by=by)
@@ -1131,6 +1349,10 @@ class Engine:
         clock = await self.robot_clock()
         out["clock"] = clock.to_dict() if clock else None
         out["job"] = self.job.to_dict() if self.job else None
+        with contextlib.suppress(RobotError):  # it may have been switched in the app
+            await self._read_maps()
+        m = self.book.get(self.map_id)
+        out["map"] = {"id": m.id, "label": m.label, "has_base": m.has_base} if m else None
         out["queue"] = [j.to_dict() for j in self.queue]
         return out
 
@@ -1145,16 +1367,50 @@ class Engine:
             return None
 
     async def refresh_rooms(self) -> RoomTable:
-        self._set_rooms(await self.robot.map_data())
+        """Read the rooms of every map; a map that can't be read keeps what is known of it."""
+        await self._read_maps()
+        current = self.map_id
+        for map_id in sorted({m.id for m in self.book} | {current}, key=lambda i: i != current):
+            try:
+                self._set_rooms(map_id, await self.robot.map_data(map_id))
+            except RobotError as e:
+                if map_id == current:
+                    raise
+                self._emit("warn", f"could not read the map {self.book.get(map_id).label}: {e}", "map_unread")
         return self.rooms
 
-    def _set_rooms(self, map_data: dict[str, Any]) -> None:
-        self.rooms = RoomTable.from_map(map_data, self.config.rooms)
-        self.rooms.save(self.config.rooms_cache)
+    def _set_rooms(self, map_id: int, map_data: dict[str, Any]) -> None:
+        if "area_list" not in map_data:
+            return
+        self.book.set_rooms(map_id, map_data)
+        self.book.save(self.config.maps_cache)
         self._check_routes()
 
-    def recent_tracks(self, max_age: float | None) -> list[Track]:
-        """The recorded tracks with points from the last `max_age` seconds (None: all), oldest first."""
+    async def switch_map(self, map_id: int, by: str | None = None) -> None:
+        """A human switches the map, having carried the robot or about to."""
+        await self._read_maps()
+        if self.book.get(map_id) is None:
+            raise PlanError(f"the robot has no map {map_id}")
+        if self.busy:
+            raise PlanError("not while a job runs")
+        await self._switch_map(map_id, by=by)
+        self._away = False  # on the base: about to be carried, leave it
+
+    async def lock_map(self, map_id: int, by: str | None = None) -> None:
+        """Lock a map, so a relocation can't overwrite it."""
+        await self._read_maps()
+        m = self.book.get(map_id)
+        if m is None:
+            raise PlanError(f"the robot has no map {map_id}")
+        await self.robot.send("setMapInfo", lock_payload(map_id))
+        self._emit("info", f"map {m.label} locked", "map_locked", by=by)
+        await self._read_maps()
+
+    def recent_tracks(self, max_age: float | None, map_id: int | None = None) -> list[Track]:
+        """The recorded tracks with points from the last `max_age` seconds (None: all), oldest first.
+
+        `map_id`: only those on this map; the ones that don't say are on the map with the base."""
+        home = self.book.home
         since = time.time() - max_age if max_age else 0
         files = []
         for f in self.config.tracks_dir.glob("*.json"):
@@ -1165,24 +1421,32 @@ class Engine:
             if mtime < since:
                 continue
             try:
-                out.append(Track.load(f))
+                t = Track.load(f)
             except (OSError, ValueError, KeyError):
                 continue
+            on = t.map_id if t.map_id is not None else home.id if home else map_id
+            if map_id is None or on == map_id:
+                out.append(t)
         return out
 
-    async def _robot_map(self, fresh: bool = False) -> dict[str, Any]:
-        """The robot's map, fetched once; `fresh` fetches it anew (the old one stays if that fails)."""
-        if self._map_data is None or fresh:
-            md = await self.robot.map_data()
+    async def _robot_map(self, fresh: bool = False, map_id: int | None = None) -> dict[str, Any]:
+        """A map of the robot's (None: the current one), fetched once; `fresh` fetches it anew (the old one stays
+        if that fails)."""
+        if map_id is None:
+            if self.map_id is None or fresh:
+                await self._read_maps()
+            map_id = self.map_id
+        if map_id not in self._map_data or fresh:
+            md = await self.robot.map_data(map_id)
             if "map_data" not in md:  # seen on a second floor
                 raise RobotError("the robot has no map of where it is")
-            self._set_rooms(md)
-            self._map_data = md
-        return self._map_data
+            self._set_rooms(map_id, md)
+            self._map_data[map_id] = md
+        return self._map_data[map_id]
 
-    async def map_geometry(self) -> dict[str, Any]:
+    async def map_geometry(self, map_id: int | None = None) -> dict[str, Any]:
         """How the map's pixels relate to map mm: x = origin_x + col × resolution, row 0 at the bottom."""
-        d = await self._robot_map()
+        d = await self._robot_map(map_id=map_id)
         return {
             "origin": d["real_origin_coor"][:2],
             "resolution": d["resolution"],
@@ -1192,7 +1456,11 @@ class Engine:
         }
 
     async def map_png(
-        self, refresh: bool = False, max_age: float | None = MAP_MAX_AGE, show: Collection[str] = KINDS
+        self,
+        refresh: bool = False,
+        max_age: float | None = MAP_MAX_AGE,
+        show: Collection[str] = KINDS,
+        map_id: int | None = None,
     ) -> bytes:
         """The map with the tracks recorded in the last `max_age` seconds (None: all), of the kinds in `show`.
 
@@ -1200,12 +1468,14 @@ class Engine:
         track is ever recorded, the robot's own track is drawn instead, but only
         with `max_age` None: its age is unknown.
         """
-        md = await self._robot_map(fresh=refresh)
+        md = await self._robot_map(fresh=refresh, map_id=map_id)
+        map_id = self.map_id if map_id is None else map_id
+        m = self.book.get(map_id)
         since = time.time() - max_age if max_age else 0
-        tracks = [line for t in self.recent_tracks(max_age) for line in t.lines(since, show)]
+        tracks = [line for t in self.recent_tracks(max_age, map_id) for line in t.lines(since, show)]
         if not max_age and not any(self.config.tracks_dir.glob("*.json")):
             with contextlib.suppress(RobotError):
                 own = mapimg.track_points(await self.robot.path_data())
                 tracks = Track(None, [{"points": own}]).lines(0, show)
-        names = {r.id: r.label for r in self.rooms}
+        names = {r.id: r.label for r in (m.rooms if m else self.rooms)}
         return mapimg.png_bytes(md, names=names, tracks=tracks)

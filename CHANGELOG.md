@@ -9,6 +9,11 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 
 ### Added
 
+* Several maps (floors), each with its own rooms: a job for a floor
+  without the base (`--map`, or its rooms on the web page) switches the
+  robot's map and asks for it to be carried there, and the map is switched
+  back once it is on the base.  The web page shows every map, and can
+  switch and lock them.
 * The log names who sent each command (login, address and browser), and
   warns when the robot leaves the base without a command from here.
 * Going home from the base's room and leaving it, the robot is paused and
@@ -27,6 +32,10 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 
 ### Fixed
 
+* Reading the map while the robot is on another floor no longer replaces
+  the rooms of the house.
+* A run from the app just after a job that never got going is no longer
+  recorded in the track of the job before it.
 * A robot without a map (seen on another floor) no longer crashes the
   watcher when it tries to guide it home, nor goto and the map page.
 * A robot paused for a carry no longer stays paused when the job ends

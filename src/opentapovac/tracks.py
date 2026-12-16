@@ -35,8 +35,10 @@ def point_type(x: int, y: int) -> int:
 
 
 class Track:
-    def __init__(self, path: Path | None, segments: list[dict[str, Any]] | None = None):
+    def __init__(self, path: Path | None, segments: list[dict[str, Any]] | None = None, map_id: int | None = None):
         self.path = path
+        #: the map the points are on; None in tracks from before there were several
+        self.map_id = map_id
         #: {"path_id", "n": robot-side entries fetched (header included), "points": [[x, y], ...],
         #:  "marks": [[index of the first point of a poll, Unix time, "vac" | "mop" | None], ...]}
         self.segments: list[dict[str, Any]] = segments or []
@@ -45,14 +47,15 @@ class Track:
 
     @classmethod
     def load(cls, path: Path) -> Track:
-        t = cls(path, json.loads(path.read_text())["segments"])
+        d = json.loads(path.read_text())
+        t = cls(path, d["segments"], d.get("map_id"))
         t.mtime = path.stat().st_mtime
         return t
 
     def save(self) -> None:
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"segments": self.segments}))
+            self.path.write_text(json.dumps({"map_id": self.map_id, "segments": self.segments}))
 
     def points(self) -> list[list[tuple[int, int]]]:
         return [[(x, y) for x, y in s["points"]] for s in self.segments if s["points"]]

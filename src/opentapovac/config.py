@@ -38,6 +38,8 @@ class Config:
     #: {"first": [rooms], "last": [rooms]}: the order of rooms within a run
     order: dict[str, list[int | str]] = field(default_factory=dict)
     presets: list[dict[str, Any]] = field(default_factory=list)
+    #: for maps without the base, by the map's name: `rooms`, `order`, `presets` and `defaults`, as above (maps.py)
+    maps: dict[str, dict[str, Any]] = field(default_factory=dict)
     listen: str = "127.0.0.1:8765"
     #: host names the web page is reached by, besides localhost and `listen` (a reverse proxy's name)
     allowed_hosts: list[str] = field(default_factory=list)
@@ -98,6 +100,10 @@ class Config:
     @property
     def rooms_cache(self) -> Path:
         return self.cache_dir / "rooms.json"
+
+    @property
+    def maps_cache(self) -> Path:
+        return self.cache_dir / "maps.json"
 
     @property
     def lock_file(self) -> Path:

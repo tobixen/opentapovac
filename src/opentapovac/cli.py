@@ -30,6 +30,7 @@ from .client import DaemonClient, DaemonError
 from .config import Config, load_config, load_credentials
 from .engine import MAP_MAX_AGE, AnswerError, Engine, JobRequest, PlanError
 from .events import EventLog, format_record
+from .maps import MapBook
 from .payloads import MODES
 from .robot import KasaRobot, RobotError
 from .rooms import RoomTable
@@ -46,7 +47,9 @@ class CliError(Exception):
 def room_completer(prefix: str, parsed_args: argparse.Namespace, **_: Any) -> list[str]:
     """Room names from the cache; completion never talks to the robot."""
     config = load_config(getattr(parsed_args, "config", None))
-    names = RoomTable.load(config.rooms_cache, config.rooms).completions()
+    book = MapBook.load(config.maps_cache, config)
+    tables = [m.rooms for m in book] or [book.unplaced or RoomTable([], {})]
+    names = [n for t in tables for n in t.completions()]
     given = {r.casefold() for r in getattr(parsed_args, "rooms", None) or []}
     return [n for n in names if n.casefold().startswith(prefix.casefold()) and n.casefold() not in given]
 
@@ -71,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--water", type=int, help="water level (cistern)")
     c.add_argument("--passes", type=int)
     c.add_argument("--sequential", action="store_true", help="one run per room instead of one multi-room run")
+    c.add_argument("--map", help="the map the rooms are on, by name or id (default: the one with the base)")
     c.add_argument("--force", action="store_true", help="allow forbidden rooms and an unlocked map")
     c.add_argument("--wait", action="store_true", help="with a daemon: follow the job until it ends")
 
@@ -89,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("target", nargs="+", metavar="ROOM | X Y")
     r = sub.add_parser("rooms", help="list rooms")
     r.add_argument("--refresh", action="store_true", help="read the rooms from the robot")
+    um = sub.add_parser("use-map", help="make a map the robot's current one (jobs do this by themselves)")
+    um.add_argument("map", help="name or id, see `rooms`")
     lg = sub.add_parser("log", help="recent events")
     lg.add_argument("-n", type=int, default=30)
     lg.add_argument("-f", "--follow", action="store_true", help="follow the daemon's events")
@@ -117,6 +123,7 @@ def request_from_args(args: argparse.Namespace) -> JobRequest:
         passes=args.passes,
         sequential=args.sequential,
         force=args.force,
+        map=args.map,
     )
 
 
@@ -311,6 +318,21 @@ def print_rooms(rooms: list[dict[str, Any]]) -> None:
         print(f"{r['id']:>3}  {r['label']}" + (f"  ({', '.join(flags)})" if flags else ""))
 
 
+def _room_dicts(rooms: RoomTable) -> list[dict[str, Any]]:
+    return [asdict(r) | {"label": r.label} for r in rooms]
+
+
+def print_maps(d: dict[str, Any]) -> None:
+    """The rooms, under the name of their map if there are several."""
+    maps = d.get("maps") or []
+    if len(maps) < 2:
+        print_rooms(d["rooms"])
+        return
+    for m in maps:
+        print(f"{m['label']}{' (current)' if m['current'] else ''}:")
+        print_rooms(m["rooms"])
+
+
 def goto_target(words: list[str]) -> tuple[tuple[int, int] | None, str | None]:
     """`X Y` (two integers, map mm) or a room name."""
     if len(words) == 2 and all(re.fullmatch(r"-?\d+", w) for w in words):
@@ -356,7 +378,13 @@ async def via_daemon(args: argparse.Namespace, config: Config, dc: DaemonClient)
         point, room = goto_target(args.target)
         print("sent to", await dc.goto(point, room))
     elif cmd == "rooms":
-        print_rooms((await dc.rooms(refresh=args.refresh))["rooms"])
+        print_maps(await dc.rooms(refresh=args.refresh))
+    elif cmd == "use-map":
+        maps = (await dc.rooms())["maps"]
+        found = [m["id"] for m in maps if args.map.casefold() in (str(m["id"]), m["label"].casefold())]
+        if not found:
+            raise CliError(f"no map {args.map!r} (known: {', '.join(m['label'] for m in maps) or 'none'})")
+        print_maps(await dc.use_map(found[0]))
     elif cmd == "map":
         Path(args.out).write_bytes(await dc.map_png(refresh=args.refresh, max_age=args.max_age))
     elif cmd == "log" and args.follow:
@@ -417,7 +445,17 @@ async def standalone(args: argparse.Namespace, config: Config) -> int:
         elif cmd == "rooms":
             if args.refresh or not len(engine.rooms):
                 await engine.refresh_rooms()
-            print_rooms([asdict(r) | {"label": r.label} for r in engine.rooms])
+            maps = [
+                {"id": m.id, "label": m.label, "current": m.id == engine.map_id, "rooms": _room_dicts(m.rooms)}
+                for m in engine.book
+            ]
+            print_maps({"maps": maps, "rooms": _room_dicts(engine.rooms)})
+        elif cmd == "use-map":
+            await engine.refresh_rooms()
+            m = engine.book.find(args.map)
+            if m is None:
+                raise CliError(f"no map {args.map!r} (known: {', '.join(m.label for m in engine.book)})")
+            await engine.switch_map(m.id)
         elif cmd == "map":
             Path(args.out).write_bytes(await engine.map_png(refresh=True, max_age=args.max_age * 3600 or None))
         elif cmd == "serve":

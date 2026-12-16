@@ -41,8 +41,11 @@
   #log time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
   #log .progress, #log .by { color: var(--muted); }
   #log .warn { color: var(--warn); } #log .alert, #log .error { color: var(--alert); font-weight: 600; }
-  #map { width: 100%; height: auto; border-radius: 6px; background: #fff; }
-  #map { cursor: crosshair; }
+  #maps img { width: 100%; height: auto; border-radius: 6px; background: #fff; cursor: crosshair; }
+  .floor { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 6px; font-weight: 600; }
+  .floor:first-child { margin-top: 0; }
+  .floor small { color: var(--muted); font-weight: normal; }
+  .floor button { padding: 4px 10px; min-height: 36px; font-size: .85rem; }
   #maphint { color: var(--muted); font-size: .85rem; margin-top: 6px; }
   #mapopts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 8px; font-size: .9rem; }
   #mapopts input[type=number] { width: 4.5em; font: inherit; }
@@ -70,12 +73,14 @@
   <button class="stop" id="stop">Stop</button>
   <button class="home" id="home">Return to dock</button>
 
-  <h2>Presets</h2>
-  <div class="grid" id="presets"></div>
+  <div id="presetbox">
+    <h2>Presets</h2>
+    <div class="grid" id="presets"></div>
+  </div>
 
   <h2>Rooms</h2>
   <section>
-    <div class="grid" id="rooms"></div>
+    <div id="rooms"></div>
     <h2>Mode</h2>
     <div class="modes" id="modes"></div>
     <button class="primary" id="start" disabled>Start</button>
@@ -92,7 +97,7 @@
       <label class="mop"><input type="checkbox" id="show-mop" checked> mop</label>
       <label class="move"><input type="checkbox" id="show-move" checked> movement</label>
     </div>
-    <img id="map" alt="map with the recent tracks">
+    <div id="maps"></div>
     <div id="maphint">Tap the map to send the robot there.</div>
   </section>
 

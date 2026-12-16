@@ -236,8 +236,8 @@ def render(
         ("real_vac_coor", ROBOT, "robot"),
         ("goto_point", GOTO, "goto"),
     ):
-        # no goto_point while idle; the robot reads [0, 0, 0] while docked
-        if not any(d.get(key, [])[:2]):
+        # no goto_point while idle, no dock on a map without one; the robot reads [0, 0, 0] while docked
+        if not any((d.get(key) or [])[:2]):
             continue
         x, y = p(d[key])
         dr.ellipse((x - 5, y - 5, x + 5, y + 5), fill=col)

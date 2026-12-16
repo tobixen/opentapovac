@@ -86,6 +86,9 @@ class FakeRobot(Robot):
             "map_list": [{"map_id": 42, "map_locked": 1}],
         }
         self.map_data_reply = map_data or make_map()
+        #: getMapData per map id, for a robot with several maps; `map_data_reply` for the rest
+        self.map_data_replies = {}
+        self.takes_map_switch = True
         #: (path_id, robot-side points incl. the header entry), or None: getPathData fails
         self.path = None
         self.path_calls = []
@@ -122,7 +125,7 @@ class FakeRobot(Robot):
         if method == "getMapInfo":
             return self.map_info_reply
         if method == "getMapData":
-            return self.map_data_reply
+            return self.map_data_replies.get(params["map_id"], self.map_data_reply)
         if method == "getPathData":
             if self.path is None:
                 raise RobotError("no path")
@@ -138,6 +141,8 @@ class FakeRobot(Robot):
         if method == "runCleanTask" and params.get("clean_on") and self.next_record:
             nxt = self.next_record
             self.records.append(nxt() if callable(nxt) else nxt)
+        if method == "setMapInfo" and "current_map_id" in params and self.takes_map_switch:
+            self.map_info_reply = {**self.map_info_reply, "current_map_id": params["current_map_id"]}
         self.sent.append((method, params))
         return None
 

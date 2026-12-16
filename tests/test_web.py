@@ -13,6 +13,7 @@ from opentapovac.engine import Engine
 from opentapovac.rooms import RoomTable
 from opentapovac.web.server import _who, make_app
 from tests.conftest import FakeClock, FakeRobot, make_map
+from tests.test_maps import ATTIC, ATTIC_MAP, HOUSE, map_info
 
 
 @pytest.fixture
@@ -102,6 +103,42 @@ async def test_pause_and_resume(make_client):
     assert (await client.post("/pause", json={})).status == 200
     assert (await client.post("/resume", json={})).status == 200
     assert robot.sent[-2:] == [("setRobotPause", {"pause": True}), ("setRobotPause", {"pause": False})]
+    await client.close()
+
+
+async def test_maps(make_client):
+    client, engine, robot = await make_client(statuses=(16,))
+    robot.map_info_reply = map_info()
+    robot.map_data_replies = {ATTIC: ATTIC_MAP}
+    d = await (await client.get("/rooms")).json()
+    assert [(m["label"], m["current"], m["has_base"], m["locked"], len(m["rooms"])) for m in d["maps"]] == [
+        ("house", True, True, True, 3),
+        ("attic", False, False, True, 1),
+    ]
+    assert d["maps"][1]["default_mode"] == "vac_and_mop"
+    assert len(d["rooms"]) == 3
+    r = await client.post(f"/maps/{ATTIC}/use", json={})
+    assert [m["current"] for m in (await r.json())["maps"]] == [False, True]
+    assert (await client.post(f"/maps/{ATTIC}/lock", json={})).status == 200
+    assert (await client.post("/maps/7/use", json={})).status == 400
+    assert (await client.get(f"/map.png?map={HOUSE}")).content_type == "image/png"
+    assert (await (await client.get(f"/map.json?map={ATTIC}")).json())["width"] == 10
+    assert (await (await client.get(f"/map.json?map={HOUSE}")).json())["width"] == 20
+    assert (await client.get("/map.png?map=x")).status == 400
+    assert (await client.post("/goto", json={"x": 300, "y": 200, "map": HOUSE})).status == 400
+    assert (await (await client.get("/status")).json())["map"]["label"] == "attic"
+    await client.close()
+
+
+async def test_rooms_of_a_map_not_read_yet(make_client):
+    """The watcher has seen the list of maps; the rooms are read when the page asks."""
+    client, engine, robot = await make_client(statuses=(16,))
+    robot.map_info_reply = map_info()
+    robot.map_data_replies = {ATTIC: ATTIC_MAP}
+    await engine.watch_step()
+    d = await (await client.get("/rooms")).json()
+    assert [len(m["rooms"]) for m in d["maps"]] == [3, 1]
+    assert len(d["rooms"]) == 3
     await client.close()
 
 

@@ -33,6 +33,8 @@ class JobRequest:
     sequential: bool = False
     #: allow forbidden rooms and an unlocked map
     force: bool = False
+    #: the map the rooms are on, by id or name; None: the one with the base
+    map: int | str | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> JobRequest:

@@ -190,7 +190,7 @@ async def test_rooms_fetched_when_cache_empty(config, events):
     engine, _ = make_engine(config, events, FakeRobot(A_RUN), rooms=False)
     job = await engine.run(JobRequest(rooms=["kitchen"]))
     assert job.state == "done"
-    assert (config.cache_dir / "rooms.json").exists()
+    assert (config.cache_dir / "maps.json").exists()
 
 
 async def test_status(config, events):

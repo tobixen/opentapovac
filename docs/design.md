@@ -378,7 +378,31 @@ Where the build differs from the text above:
 * **Human wait timeout** raises an alert and keeps waiting (but for
   "send it again?", §3); the job is "waiting" until answered or stopped.  `opentapovac answer`, the web
   page, and the terminal of a standalone or `--wait` clean all answer.
-* Extra endpoints: `GET /ping`, `GET /rooms`, `POST /rooms/refresh`.
+* Extra endpoints: `GET /ping`, `GET /rooms`, `POST /rooms/refresh`,
+  `POST /maps/ID/use` and `/lock`; `/map.png`, `/map.json` and
+  `/map/refresh` take `?map=ID`.
+* **Several maps** (`maps.py`): room ids are small integers on every
+  map, so the rooms are kept per map, and the current map is always what
+  the robot says (it can be changed in the app).  The map with the base
+  (`is_base_exist`) is the default, and the config's `rooms`, `order` and
+  `presets` are its.
+  * A job for a map without a base: the map is switched as the question
+    "carry the robot there" goes up, so it is right when the robot is put
+    down; cancelled with the robot still on the base, it is switched back.
+    The run is sent after "done", not from the base.
+  * Right before every run the map is read again, and a job whose map is
+    gone or no longer the current one fails; a run for another floor is
+    never sent from the base.
+  * Without a base, standing still (standby or sleeping, no error, held
+    for `settle`) after cleaning is the end of a run, with an alert if the
+    robot has no new clean record of it; there is no guide
+    home, no watch on the base's room, and Home is refused.
+  * Coming back to the base switches to its map, also outside jobs and
+    when the daemon starts with the robot there; tried again until it works.
+    Switched by hand while on the base, it is left alone: someone is about
+    to carry the robot.
+  * A recorded track says which map it is on; older ones count as the
+    base's.
 * **Track and clean records are kept** (`tracks.py`): the robot's track
   was cleared mid-run on 2026-09-26 (14 points left of a 25-minute run),
   so every status poll also fetches the new track points (`getPathData`

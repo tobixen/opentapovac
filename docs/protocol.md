@@ -339,9 +339,15 @@ From the app, not yet sent unless noted:
   `is_base_exist`, and top-level `auto_change_map`, `is_multi_floor`,
   `current_map_id`).  Returns `null`; `getMapInfo` then shows
   `map_locked: 1`.  Sent while docked (drying).
-* Switch maps, *from app*, not sent yet: `setMapInfo {"current_map_id":
-  <id>}` (`RobotMapRepository.I5`).
-* "Delete dock" on a map, presumably (*from app*, value not checked): `setMapInfo {"map_list":
+* Switch maps: `setMapInfo {"current_map_id": <id>}` (app
+  `RobotMapRepository.I5`).  Sent while docked, 2026-12-16: `null`, and
+  `getMapInfo` shows the new map at once; `getVacStatus` read 5 instead of
+  16 for a moment, with prompt code 7600901.  `getMapData` answers for
+  either map, but without `real_charge_coor` for one that isn't the
+  current one or has no base.
+* `map_locked`: 0 unlocked, 1 locked by the user, 2 locked by the robot
+  itself (app `RobotMapInfo`); the attic's reads 2.
+* "Delete dock" on a map, presumably (*from app*, value not sent): `setMapInfo {"map_list":
   [{"map_id": <id>, "is_base_exist": false}]}`
   (`RobotMapManageRepository.k4`); `getMapInfo` has `is_base_exist` per map.
 * `getCleanStatus` → `clean_status`, `recharge_status` (1 = heading home),
