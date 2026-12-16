@@ -312,6 +312,31 @@ Where the build differs from the text above:
   2026-12-16; why is unknown (two rooms were, on 2026-09-25).  Thorough
   splits one room, too: the robot has one `clean_number` for both passes.
   Not for carry rooms or without a base.
+* **A run that left no record, below 100 %, is waited for** when another
+  is to follow: on the base for more than `settle` it may only be
+  recharging, and the mopping would start on a half-vacuumed floor.
+  After `idle_timeout` without cleaning the job asks whether to go on
+  without.
+* **Each room is checked after a run** (`coverage.py`): the floor within
+  15 cm of the cleaning points of that run and pass, of the room's pixels
+  outside the no-go zones.  On 2026-12-16 rooms that were done came to
+  68–74 %, missed ones to 0–8 %.
+  * Under `missed_below` (25 %) is missed, and sent again once, before
+    the next run.  By itself only at the robot's own 100 %: below that a
+    human most likely stopped it, as above, so one is asked.  A second try
+    that fails costs the job nothing more, unless the robot is stranded
+    off the base.  Not for carry rooms, and not to vacuum after the
+    mopping.  The mop pass missing altogether from a
+    combined run is the monitor's, above.
+  * Under `blocked_below` (70 %) of the room's usual share, or
+    `blocked_below_map` (50 %) of the room until that is known, is an
+    alert: something in the way.  Not sent again, as it would still be.
+    The shares are kept in `coverage.jsonl`, the low ones too, so a room
+    that stays refurnished becomes the usual.
+  * The points the robot still has from before the job are left out, and
+    without a track, or a record of a finished run, nothing is concluded,
+    nor of a run a human cut short ("skip", "room done").
+    A position the robot has wrong makes the figures wrong.
 * **Lost on the way home** (err 21, standing in standby): at once, no
   `Home()` retry first, the robot goes by `gotoPoint` to a floor spot in
   each room of the home route, then gets `setSwitchCharge`.  The room it

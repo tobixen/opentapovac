@@ -19,9 +19,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from . import mapimg
+from . import coverage, mapimg
 from .codes import error_text, status_text
 from .config import Config
+from .coverage import Area, History, room_areas
 from .events import EventLog
 from .maps import MapBook, RobotMap
 from .monitor import (
@@ -61,6 +62,9 @@ LEFT_DOCK_ROOM = 300
 COMMAND_GRACE = 3
 #: how far back the map shows tracks, seconds
 MAP_MAX_AGE = 12 * 3600.0
+
+#: the kinds of pass a mode's run makes, as the track tells them apart
+PASSES = {"vac": ("vac",), "mop": ("mop",), "vac_and_mop": ("mop",), "vac_then_mop": ("vac", "mop")}
 
 
 class JobFailed(Exception):
@@ -161,6 +165,14 @@ class Engine:
         #: the robot's maps by id, fetched once and on refresh; the tracks are drawn on them per request
         self._map_data: dict[int, dict[str, Any]] = {}
         self.records = CleanRecords(config.clean_records_file)
+        self.coverage = History(config.coverage_file)
+        #: the last run's first send (Unix time), and how far it got by the robot's own percentage
+        self._run_since = 0.0
+        self._run_percent: int | None = None
+        #: a human cut the last run short ("skip", "room done"); its own track points can't be told from older ones
+        self._run_cut = self._run_blind = False
+        #: the last look at the track failed: it may lack points
+        self._track_behind = False
         #: the track of the last job or app run, being recorded
         self.track: Track | None = self._last_track()
         self._track_failed = False
@@ -380,13 +392,27 @@ class Engine:
                 cut |= not ended
                 if job.own_start:
                     break
-                redo = self._redo_run(run, missed)
-                if redo is not None and ended and await self._may_redo(job, redo, missed):
+                more = i + 1 < len(job.runs)
+                if not ended and more:
+                    ended = await self._wait_finished(job)
+                redo, tried, redone = self._redo_run(run, missed), False, False
+                if redo is not None and ended:
+                    tried = True
+                    redone = await self._may_redo(job, redo, missed)
+                if redone:
                     job.message = ""
                     _, ended = await self._run_once(job, redo, again=True)  # once: what it misses now is only reported
                     cut |= not ended
                     if job.own_start:
                         break
+                    if not ended and more:
+                        ended = await self._wait_finished(job)
+                if ended and not self._run_cut:
+                    cut |= not await self._check_rooms(job, run, tried, redone, more)
+                    if job.own_start:
+                        break
+                elif not ended and self._has_base():
+                    self._emit("info", "no record of a finished run: the rooms are not checked", "rooms_unchecked", job)
             if not self._has_base() and not self.queue:
                 here = self.book.get(self.map_id)
                 if await self._switch_to_home_map(job) or self.book.home is None:  # None: nothing to switch to
@@ -437,10 +463,22 @@ class Engine:
         if self._map is None:
             await self._load_map()
         path = self.config.tracks_dir / f"{job.id}.json"
+        self._run_cut = False
+        if not again:
+            self._run_blind = False
         if self.track is None or self.track.path != path:  # from its first send: before it, the last one's tail
             self.track, self._track_failed = Track(path, map_id=self.map_id), False
             if not job.own_start:  # if it never gets the run, its button may start it yet, on this map
                 self._set_floor(ran=False)
+                try:
+                    await self.track.note_old(self.robot)
+                except Exception as e:  # noqa: BLE001 — as in _poll_track
+                    _LOGGER.debug("the track from before: %s", e)
+                    self._run_blind = True
+        else:
+            await self._poll_track(job)  # the tail of the run before
+        if not again:
+            self._run_since = time.time()
         if job.own_start:
             msg = "started by itself (its button?): taken for this job's run, with the robot's own settings"
             self._emit("warn", msg, "own_start", job)
@@ -456,6 +494,140 @@ class Engine:
                 job.message = "the robot stands still, but has no record of a finished run: it may have stopped early"
                 self._emit("alert", job.message, "no_record", job)
         return missed, ended
+
+    async def _wait_finished(self, job: Job) -> bool:
+        """After a run that left no record, with another to come: on the base it may only be recharging, and go on.
+
+        Whether it has finished since: it has a record, or a human didn't say to go on without.  Not waited for
+        when it calls itself done or a human ended it, or without a base.  The question comes after it has neither
+        cleaned nor headed home for `idle_timeout`."""
+        if not self._has_base() or self._run_percent == 100 or self._run_cut:
+            return False
+        at = f" at {self._run_percent} %" if self._run_percent is not None else ""
+        msg = f"it stopped{at} without a record of a finished run: recharging?  Waiting for it to go on"
+        self._emit("warn", msg, "recharging", job)
+        since, errors = self.clock(), set()
+        try:
+            while True:
+                await self.sleep(self.config.poll_interval)
+                if job._answer is not None and job._answer.done():
+                    return False
+                try:
+                    o = await self._observe(probe=True)
+                except RobotError:
+                    continue
+                if o.percent is not None:
+                    self._run_percent = o.percent
+                await self._poll_track(job)
+                for e in set(o.errors) - errors:
+                    self._emit("alert", error_text(e), "error", job)
+                errors = set(o.errors)
+                if o.status in (CLEANING, GOING_HOME):
+                    since = self.clock()
+                elif await self._fetch_records(job):
+                    return True
+                if job.question is None and self.clock() - since > self.config.idle_timeout:
+                    text = "the run before the next one is not finished; waiting for the robot, or go on without"
+                    self._pose(job, Ask("recharging", text, ["go on"]))
+        finally:
+            if job.question is not None:
+                self._unpose(job)
+
+    async def _room_areas(self, kind: str) -> dict[int, Area] | None:
+        """What the last run covered of each room with a "vac" or "mop" pass; None if that can't be told."""
+        if self._map is None or self.track is None or self._track_behind or self._run_blind:
+            return None
+        try:
+            if not self.track.lines(self._run_since, {"vac", "mop"}, own=True):
+                return None
+            lines = self.track.lines(self._run_since, {kind}, own=True)
+            return await asyncio.to_thread(room_areas, self._map, lines, kind)
+        except Exception:  # noqa: BLE001 — bookkeeping on reverse-engineered replies must not end a job
+            _LOGGER.debug("coverage", exc_info=True)
+            return None
+
+    async def _check_rooms(self, job: Job, run: Run, tried: bool, redone: bool, more: bool) -> bool:
+        """After a run: send the robot back, once, for rooms it missed, and say what it covered of each.
+
+        `redone`: it was sent again already; `tried`: or that was declined.  `more`: another run follows.
+        Not sent back to rooms it is carried to, nor to vacuum after the mopping.  The percentage alone
+        doesn't tell: it said 100 % with rooms left out (2026-12-16).  False if the second try was not finished.
+        """
+        for kind in ("vac", "mop"):
+            items = [(r, s) for r, s in run.items if kind in PASSES[s.mode]]
+            if not items:
+                continue
+            areas = await self._room_areas(kind)
+            if areas is None:
+                self._emit("info", "no track to tell what was covered of each room", "rooms_unchecked", job)
+                return True
+            if kind == "mop" and any(s.mode == "vac_then_mop" for _, s in items):
+                if not self.track.lines(self._run_since, {"mop"}, own=True):
+                    continue  # the monitor sees to it: it knows whether the mop was read all along
+            missed = [(r, s) for r, s in items if r.id in areas and areas[r.id].share < self.config.missed_below]
+            back = [(r, dataclasses.replace(s, mode="mop") if s.mode == "vac_then_mop" else s) for r, s in missed]
+            late = kind == "vac" and any(s.mode == "vac_then_mop" for _, s in missed)
+            if back and self.config.redo_missed and not (tried or late or run.carry_in or run.carry_out):
+                again, tried = Run(back), True
+                # below 100 % somebody most likely stopped it, in the app or by its button: ask
+                if await self._may_redo(job, again, ["rooms"] if self._run_percent == 100 else ["unfinished"]):
+                    redone = True
+                    if not await self._second_try(job, again, more):
+                        self._emit("info", "the second try left no record of a finished run", "rooms_unchecked", job)
+                        return False
+                    if job.own_start:
+                        return True
+                    areas = await self._room_areas(kind) or areas
+            self._say_areas(job, kind, [r for r, _ in items], areas, redone)
+
+        return True
+
+    async def _second_try(self, job: Job, run: Run, more: bool) -> bool:
+        """Send `run`, for missed rooms, and follow it.  Failing, it costs the job no more than these rooms,
+        unless the robot is left standing off the base.  Whether it finished or failed, not just stopped."""
+        try:
+            _, ended = await self._run_once(job, run, again=True)
+        except (RobotError, JobFailed) as e:
+            if (await self.robot.vac_status()).get("status") not in AT_BASE:
+                raise
+            self._emit("alert", f"the second try failed: {e} — going on without", "second_try_failed", job)
+            return True
+        if not ended and more and not job.own_start:
+            ended = await self._wait_finished(job)
+        return ended or job.own_start is not None
+
+    def _say_areas(self, job: Job, kind: str, rooms: list[Room], areas: dict[int, Area], redone: bool) -> None:
+        done = {"vac": "vacuumed", "mop": "mopped"}[kind]
+        told = []
+        for r in rooms:
+            if (a := areas.get(r.id)) is None:
+                continue
+            usual = self.coverage.usual(self.map_id, r.id, kind)
+            if a.share < self.config.missed_below:
+                msg = f"{r.label} not {done}: {a.covered:.1f} of {a.total:.1f} m²"
+                msg += ", though it was sent back" if redone else ""
+                self._emit("alert", msg + " — is a door shut, or the doorstep too high?", "room_missed", job)
+                told.append(msg)
+                continue
+            with contextlib.suppress(OSError):
+                self.coverage.add(self.map_id, r.id, kind, a.share)
+            if usual is not None:
+                low, than = a.share < usual * self.config.blocked_below, f"usually {usual * a.total:.1f}"
+            else:
+                low, than = a.share < self.config.blocked_below_map, "no usual figure yet"
+            msg = f"{a.covered:.1f} of {a.total:.1f} m² {done} ({than})"
+            if low:
+                self._emit("alert", f"{r.label}: only {msg} — is something in the way?", "room_blocked", job)
+                told.append(f"{r.label}: only {msg}")
+            else:
+                self._emit("info", f"{r.label}: {msg}", "room_done", job)
+        asked = {r.id for r in rooms}
+        for rid, a in areas.items():
+            if rid not in asked and a.covered >= coverage.MIN_AREA and a.share >= self.config.missed_below:
+                msg = f"{self.rooms.label_of(rid)}: {a.covered:.1f} m² {done}, though not asked for"
+                self._emit("warn", msg, "room_unasked", job)
+        if told:
+            job.message = "; ".join(filter(None, [job.message, *told]))
 
     async def _read_maps_patiently(self, job: Job) -> None:
         """`_read_maps`, for up to `start_timeout`: contact may be poor where the robot was put down."""
@@ -744,8 +916,11 @@ class Engine:
         if self.track is None:
             return 0
         try:
-            return await self.track.poll(self.robot, lambda: self._cleaning_with(job))
+            n = await self.track.poll(self.robot, lambda: self._cleaning_with(job))
+            self._track_behind = False
+            return n
         except Exception as e:  # noqa: BLE001 — bookkeeping on a reverse-engineered reply must not end a job
+            self._track_behind = True
             if not self._track_failed:  # once per track
                 self._track_failed = True
                 self._emit("warn", f"could not fetch the track: {e}", "track_failed", job)
@@ -1316,6 +1491,7 @@ class Engine:
                     posed = None
                     if choice in ("skip", "room done"):  # carry-in's and carry-out's: drop the rest of the room
                         await self._stop_run(job)
+                        self._run_cut = True
                         if choice == "skip":
                             self._emit("warn", f"skipped {room.label}: stop sent", "skipped", job)
                         else:
@@ -1358,6 +1534,7 @@ class Engine:
                 elif self._may_guide(o) and m.ask is None and not carry:
                     await self._start_guide(o, job)  # not in carry runs: a human is at hand there
                 if m.phase == "done":
+                    self._run_percent = m.percent
                     if m.message:
                         job.message = m.message
                     return m.missed

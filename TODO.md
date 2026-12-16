@@ -141,16 +141,10 @@ that run ended as "going home" for 45 s, then standby, at 100 %.  To try:
 
 ## From the runs of 2026-12-16
 
-* **Only the first room is vacuumed** when a "vacuum then mop" run has
-  several rooms: both runs that day (outer hall + hall + kitchen, outer
-  hall + kitchen) vacuumed the outer hall, fitted the mop, and mopped all
-  the rooms; the robot and the daemon both said done.  The kitchen alone
-  gets its vacuum pass (9 min on 2026-12-14).  So send one run per room
-  (`sequential`), or all rooms as vacuum and then all as mop.
-* **Nothing tells that a room was missed.**  After a run, compare the
-  track per room and pass with the room's pixels and warn: cells within
-  15 cm of the track gave 68–74 % for rooms that were done, 0–8 % for
-  those that were not.
+* **Two runs and the check per room** (design.md §9) are untried on the
+  robot: are all rooms vacuumed when that is all the run does, and do the
+  limits (25, 50 and 70 %) fit?  Also untried: `cistern` 3 and
+  `clean_number` 2 (thorough).
 * **The doorstep to the outer hall** (hall → outer hall; the way back is
   easy) is passed only with luck or a push, with the mop even less.  It
   is not for plain `carry_in`, as the robot should try first.  One clean
@@ -160,9 +154,11 @@ that run ended as "going home" for 45 s, then standby, at 100 %.  To try:
   not clearly inside (about 0.5 m past it, not just "in the room") after
   90 s: pause and ask for a push or a carry.  More samples are in the
   tracks of the three outer hall jobs of 2026-12-15 evening.  Unknown:
-  whether the robot's own timeout goes on while it is paused.
-* **Error names:** `codes.py` knows four; the app's `RobotCleanErrorType`
-  has 45.  Seen: 14, the dust box taken out.
+  whether the robot's own timeout goes on while it is paused.  On
+  2026-12-16 in the evening it went there while mopping the hall, not
+  asked to, and stopped with error 7 (its cliff sensors).
+* **Error names:** `codes.py` knows six; the app's `RobotCleanErrorType`
+  has 45.
 * **Dust box:** show when it was last emptied into the base
   (`dust_collection` of the clean records).  It is never emptied after an
   attic run, as there is no base there.

@@ -143,6 +143,18 @@ robot has vacuumed only the first room.  `split_passes: false` in the
 config turns this off.  `--thorough` ("Thorough" on the web page,
 `thorough: true` in a preset) mops twice, with the most water.
 
+After each run the recorded track is compared with the map, and the log
+says how many square metres of each room were covered.  Rooms the robot
+missed (under a quarter covered) are sent again, once, the vacuuming
+before the mopping starts; an alert says if that didn't help.  If the
+robot ended the run below 100 %, the job asks first, as somebody may
+have stopped it.  An alert
+also comes when it covered much less of a room than it usually does:
+something is likely in the way.  "Usually" is the median of the last
+ten passes; until there are three, half of the room on the map is the
+limit.  (`missed_below`, `blocked_below`, `blocked_below_map` in the
+config.)
+
 When the robot ends a run without its mop pass, the mopping is sent
 once more; when it leaves a run unfinished, the job asks whether to send
 it again.  Nothing is sent again with the battery low or the water tank

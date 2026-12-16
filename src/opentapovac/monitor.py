@@ -186,6 +186,8 @@ class Monitor:
         self.has_base = has_base
         #: once done: what the robot left undone, "unfinished" or "mop"
         self.missed: list[str] = []
+        #: the last `clean_percent` of the run
+        self.percent: int | None = None
         self._pass: str | None = None  # vacuum, mop
         self._mopped = False
         self._mop_unread = 0  # polls while cleaning without a mop read
@@ -368,7 +370,7 @@ class Monitor:
                     mins = (o.t - self._percent_since) / 60
                     msg = f"no progress for {mins:.0f} min ({o.percent} %): stuck at a doorstep?"
                     ev.append(Event("warn", "no_progress", msg))
-            self._percent = o.percent
+            self._percent = self.percent = o.percent
         return ev
 
     def _ask(self, code: str, text: str, choices: list[str]) -> list[Event]:

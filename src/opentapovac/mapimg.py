@@ -146,7 +146,7 @@ def room_spot(map_data: dict[str, Any], room_id: int) -> tuple[int, int] | None:
     return int(ox + col * res), int(oy + row * res)
 
 
-def _inside(xy: tuple[float, float], poly: list[list[float]]) -> bool:
+def inside(xy: tuple[float, float], poly: list[list[float]]) -> bool:
     x, y = xy
     inside = False
     for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1], strict=True):
@@ -163,7 +163,7 @@ def is_floor(map_data: dict[str, Any], xy: tuple[float, float]) -> bool:
     if not (0 <= col < w and 0 <= row < h) or pixels(d)[row * w + col] in (0, 127):
         return False
     zones = (a.get("vertexs", []) for a in d.get("area_list", []) if a.get("type") == "forbid")
-    return not any(len(z) >= 3 and _inside(xy, [v[:2] for v in z]) for z in zones)
+    return not any(len(z) >= 3 and inside(xy, [v[:2] for v in z]) for z in zones)
 
 
 #: pixels per map pixel in the rendered map

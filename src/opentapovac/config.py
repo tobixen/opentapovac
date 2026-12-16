@@ -70,10 +70,16 @@ class Config:
     pause_for_carry: bool = True
     #: seconds between polls in a carry run: the robot gives up at the doorstep fast
     carry_poll_interval: float = 5
-    #: send a run again, once, when the robot left it unfinished or skipped its mop pass
+    #: send a run again, once, when the robot left it unfinished, skipped its mop pass or missed a room
     redo_missed: bool = True
     #: "vacuum then mop" in several rooms as two runs: left to one, the robot has vacuumed only the first room
     split_passes: bool = True
+    #: a pass that covered less than this share of a room missed it
+    missed_below: float = 0.25
+    #: something is in the way if it covered less than this much of what it usually does there,
+    #: or, until that is known, less than `blocked_below_map` of the room on the map
+    blocked_below: float = 0.7
+    blocked_below_map: float = 0.5
     #: lost on its way home (dock not found): go to these rooms in turn, then home;
     #: `waypoints: {home_route: [...]}` in the file, `rooms: {X: {home_route: [...]}}` per room
     home_route: list[int | str] = field(default_factory=list)
@@ -98,6 +104,10 @@ class Config:
     @property
     def clean_records_file(self) -> Path:
         return self.state_dir / "clean-records.jsonl"
+
+    @property
+    def coverage_file(self) -> Path:
+        return self.state_dir / "coverage.jsonl"
 
     @property
     def floor_file(self) -> Path:

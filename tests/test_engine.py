@@ -38,6 +38,7 @@ async def test_run_to_done(config, events):
 
 async def test_sequential_is_one_run_per_room(config, events):
     robot = FakeRobot(A_RUN + A_RUN)
+    robot.clean_info_reply = {"clean_percent": 100}
     engine, _ = make_engine(config, events, robot)
     job = await engine.run(JobRequest(rooms=["kitchen", "6"], sequential=True))
     assert job.state == "done", job.message

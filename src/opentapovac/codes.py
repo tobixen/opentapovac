@@ -23,6 +23,8 @@ STATUS = {
 ERRORS = {
     3: "stuck",
     4: "lifted (wheels off the floor)",
+    7: "stopped by its cliff sensors, at an edge or a doorstep",
+    14: "dust box taken out",
     21: "dock not found",
     26: "clean water tank empty or missing",
 }

@@ -44,6 +44,8 @@ class Track:
         self.segments: list[dict[str, Any]] = segments or []
         #: the time of points without marks (tracks saved before them)
         self.mtime = 0.0
+        #: (path_id, points) the robot still had from before this track
+        self.old: tuple[int | None, list[tuple[int, int]]] | None = None
 
     @classmethod
     def load(cls, path: Path) -> Track:
@@ -60,16 +62,28 @@ class Track:
     def points(self) -> list[list[tuple[int, int]]]:
         return [[(x, y) for x, y in s["points"]] for s in self.segments if s["points"]]
 
-    def lines(self, since: float = 0, show: Collection[str] = KINDS) -> list[list[tuple[int, int, str | None]]]:
+    async def note_old(self, robot: Robot) -> None:
+        """Before the first run of a track: the points the robot has by now are not this track's own."""
+        d = await robot.path_data(0)
+        self.old = (d.get("path_id"), track_points(d) if d.get("point_counts") else [])
+
+    def lines(
+        self, since: float = 0, show: Collection[str] = KINDS, own: bool = False
+    ) -> list[list[tuple[int, int, str | None]]]:
         """The points newer than `since` of the kinds in `show`, as polylines of (x, y, kind).
 
         A point's line comes from the point before it, which is included even
         when it is not shown.  Kind None: cleaning of unknown kind, shown with "vac" or "mop".
         The robot's sub-path marker and a jump end a line; the points before the
         robot found itself on the map are left out (`mapimg.drop_lost`).
+        `own`: without the points from before this track (`note_old`).
         """
         out: list[list[tuple[int, int, str | None]]] = []
-        for s in self.segments:
+        for n, s in enumerate(self.segments):
+            skip = 0
+            if own and n == 0 and self.old and self.old[0] == s.get("path_id"):
+                old = self.old[1]  # cleared meanwhile, the track may keep its id: then they are not there
+                skip = len(old) if [tuple(p) for p in s["points"][: len(old)]] == old else 0
             marks = s.get("marks") or [[0, self.mtime, None]]
             line: list[tuple[int, int, str | None]] = []
             prev = None
@@ -77,6 +91,8 @@ class Track:
             for i, (x, y) in enumerate(drop_lost(s["points"])):
                 while m + 1 < len(marks) and marks[m + 1][0] <= i:
                     m += 1
+                if i < skip:
+                    continue
                 if (x, y) == TRACK_BREAK:
                     if len(line) > 1:
                         out.append(line)

@@ -15,6 +15,9 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   its own button, too), and the map is switched back when it is done, so
   that it finds its way to the base once carried down.  The web page
   shows every map, and can switch and lock them.
+* After each run the log says how much of each room was covered.  A room
+  the robot missed is sent again, once, and an alert comes when much less
+  of a room than usual was covered (something in the way).
 * Thorough cleaning (`--thorough`, a checkbox on the web page): mops
   twice, with extra water.
 * The log names who sent each command (login, address and browser), and
