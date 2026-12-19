@@ -77,6 +77,23 @@ def test_start_timeout():
     assert "did not start" in m.message
 
 
+def test_start_timeout_lifted_hints_at_the_button():
+    m = Monitor(sent_at=0, params=P)
+    feed(m, [obs(20, 0, 4), obs(121, 0, 4)])
+    assert m.phase == "failed"
+    assert "press its button" in m.message
+    m = Monitor(sent_at=0, params=P)
+    feed(m, [obs(20, 8, 4), obs(121, 8, 4)])  # asleep and lifted
+    assert "press its button" in m.message
+
+
+def test_idle_watch_lifted_ok_waits_out_other_errors():
+    w = IdleWatch(settle=60, lifted_ok=True)
+    assert not w.feed(obs(0, 0, 3))  # stuck: not sent off
+    assert not w.feed(obs(100, 0, 4, 26))  # lifted, but also another error
+    assert w.feed(obs(101, 0))  # standby without an error: at once too
+
+
 def test_not_done_before_leaving_dock():
     m = Monitor(sent_at=0, params=P)
     feed(m, [obs(10, 16), obs(20, 17), obs(40, 15)])
@@ -143,6 +160,15 @@ def test_idle_watch_standby():
     w = IdleWatch(settle=60)
     assert not w.feed(obs(0, 0, 21))
     assert not w.feed(obs(100, 0, 21))
+
+
+def test_idle_watch_lifted_ok_takes_standby_with_an_error_at_once():
+    w = IdleWatch(settle=60, lifted_ok=True)
+    assert w.feed(obs(0, 0, 4))
+    assert not w.standby  # not a base without power
+    w = IdleWatch(settle=60, lifted_ok=True)
+    assert not w.feed(obs(0, 5))  # charging still settles: it may go on to wash the mop
+    assert not w.feed(obs(0, 1))
 
 
 def asks(m, observations):

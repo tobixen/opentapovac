@@ -58,8 +58,9 @@
   it should ask one, not time out.  Done: every run asks
   (`lifted_standby`); untried on the robot.
 * **The idle check refuses standby with err 4**, so a new run can't be
-  sent after a carry until the error is cleared by the button.  Consider a
-  `--no-idle-wait` option for when a human is next to the robot.
+  sent after a carry until the error is cleared by the button.  Done:
+  `clean --no-idle-wait` for when a human is next to the robot; untried
+  on the robot (does it take `runCleanTask` with err 4 pending?).
 * **Pause for a carry, resume after it** is built (design.md) but
   untried: whether `setRobotPause {"pause": false}` resumes a robot that
   was paused, lifted and put down, or err 4 needs the button again.

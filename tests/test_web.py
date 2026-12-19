@@ -77,6 +77,16 @@ async def test_thorough_job(make_client):
     await client.close()
 
 
+async def test_no_idle_wait_job(make_client):
+    client, engine, robot = await make_client(statuses=({"status": 0, "err_status": [4]}, 1, 4, 16))
+    r = await client.post("/jobs", json={"rooms": ["kitchen"], "no_idle_wait": True})
+    assert r.status == 201
+    await engine.wait()
+    assert (await (await client.get(f"/jobs/{(await r.json())['id']}")).json())["state"] == "done"
+    assert robot.left_at_sends == [3]  # sent on the first read, lifted
+    await client.close()
+
+
 async def test_bad_request_and_busy(make_client):
     client, _, _ = await make_client(statuses=(16, 1))
     assert (await client.post("/jobs", json={"rooms": ["bathroom"]})).status == 400

@@ -47,6 +47,11 @@ def test_thorough():
     assert not request_from_args(parse("clean", "kitchen")).thorough
 
 
+def test_no_idle_wait():
+    assert request_from_args(parse("clean", "--no-idle-wait", "kitchen")).no_idle_wait
+    assert not request_from_args(parse("clean", "kitchen")).no_idle_wait
+
+
 def test_render_map(tmp_path, capsys):
     import json
 

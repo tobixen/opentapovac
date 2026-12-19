@@ -79,6 +79,8 @@ class FakeRobot(Robot):
         super().__init__()
         self.statuses = [s if isinstance(s, dict) else vac(s) for s in statuses]
         self.sent = []
+        #: how many scripted statuses were left at each runCleanTask: when it was sent
+        self.left_at_sends = []
         self.fail = fail or {}
         self.map_info_reply = map_info or {
             "current_map_id": 42,
@@ -138,6 +140,8 @@ class FakeRobot(Robot):
             return {"mop_state": self.mop() if callable(self.mop) else self.mop}
         if method == "getCleanRecords":
             return {"record_list": list(self.records)}
+        if method == "runCleanTask":
+            self.left_at_sends.append(len(self.statuses))
         if method == "runCleanTask" and params.get("clean_on") and self.next_record:
             nxt = self.next_record
             self.records.append(nxt() if callable(nxt) else nxt)

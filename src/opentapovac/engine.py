@@ -93,6 +93,9 @@ class Job:
     map_id: int | None = None
     #: the robot was started by hand once it had been carried, as seen here: that run is the whole job
     own_start: Observation | None = None
+    #: `no_idle_wait` still holds: only for the wait before its first send (after a carry, say), and not once it
+    #: was queued (nobody may be there then)
+    skip_idle_wait: bool = False
     _answer: asyncio.Future | None = field(default=None, repr=False)
 
     @property
@@ -354,7 +357,11 @@ class Engine:
                 self._emit(
                     "info", f"job {job.id} queued: {job.describe()} ({len(self.queue)} waiting)", "queued", job, by
                 )
+                if req.no_idle_wait:
+                    msg = "no-idle-wait does not apply to a queued job: it waits for the robot to be idle"
+                    self._emit("warn", msg, "no_idle_wait_dropped", job, by)
             else:
+                job.skip_idle_wait = req.no_idle_wait
                 self._start(job)
             return job
 
@@ -474,9 +481,10 @@ class Engine:
             carried = await self._change_floor(job)
             if job.own_start:
                 break
-            status = await self._wait_idle(job, own_start=carried)
+            status = await self._wait_idle(job, own_start=carried, lifted_ok=job.skip_idle_wait)
             if job.own_start or job.map_id is None or self._has_base() or status not in AT_BASE:
                 break  # else carried back down: asked again
+        job.skip_idle_wait = False
         await self._read_maps_patiently(job)  # the wait may have been long, and the map can be switched in the app
         if job.map_id is not None and self.map_id != job.map_id:
             raise JobFailed("the robot's map was switched meanwhile: its rooms are not the ones of this job")
@@ -1418,12 +1426,13 @@ class Engine:
             parts.append(f"battery {o.battery} %")
         self._emit("info", ", ".join(parts), "progress", job)
 
-    async def _wait_idle(self, job: Job, own_start: bool = False) -> int:
+    async def _wait_idle(self, job: Job, own_start: bool = False, lifted_ok: bool = False) -> int:
         """Until the robot is idle; meanwhile the track the watcher followed (the last job's tail) is recorded.
 
-        Its status then.  `own_start`: it was just carried, so if it starts cleaning, that is the job's run."""
+        Its status then.  `own_start`: it was just carried, so if it starts cleaning, that is the job's run.
+        `lifted_ok`: someone is next to it (`IdleWatch`)."""
         carry = CarryWatch(off_base=True) if own_start else None
-        watch = IdleWatch(self.config.settle)
+        watch = IdleWatch(self.config.settle, lifted_ok=lifted_ok)
         deadline = self.clock() + self.config.idle_timeout
         told = False
         while True:

@@ -366,6 +366,52 @@ async def test_standby_counts_as_idle_with_warning(config, events):
     assert "standby" in [r["code"] for r in events.recent()]
 
 
+async def test_no_idle_wait_sends_while_lifted(config, events):
+    robot = FakeRobot([vac(0, 4), vac(0, 4), 1, 4, 16])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"], no_idle_wait=True))
+    assert job.state == "done", job.message
+    assert [m for m, _ in robot.sent] == ["runCleanTask"]
+    assert robot.left_at_sends[0] == 4  # sent on the first status read, lifted
+    assert "standby" not in [r["code"] for r in events.recent()]
+
+
+async def test_lifted_standby_is_not_idle(config, events):
+    robot = FakeRobot([vac(0, 4), vac(0, 4), 1, 4, 16])
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert robot.left_at_sends[0] == 1  # sent only once it sat on the base
+    assert job.state == "failed"
+    assert "did not start" in job.message  # and then it never left it
+
+
+async def test_no_idle_wait_does_not_send_with_another_error(config, events):
+    robot = FakeRobot([vac(0, 3), vac(0, 3), vac(0, 3), 1, 4, 16])
+    engine, _ = make_engine(config, events, robot)
+    await engine.run(JobRequest(rooms=["kitchen"], no_idle_wait=True))
+    assert robot.left_at_sends[0] == 1  # stuck (err 3) is not sent off: it waited for the base
+
+
+async def test_no_idle_wait_only_for_the_first_wait(config, events):
+    robot = FakeRobot([vac(0, 4), 1, 4, 16, vac(0, 4), vac(0, 4), vac(0, 4), 16, 1, 4, 16])
+    robot.clean_info_reply = {"clean_percent": 100}
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen", "6"], sequential=True, no_idle_wait=True))
+    assert job.state == "done", job.message
+    assert robot.left_at_sends == [10, 3]  # the first run went out lifted; the second waited for the base
+
+
+async def test_no_idle_wait_does_not_carry_into_the_queue(config, events):
+    robot = FakeRobot([16, 1, 4, 16, vac(0, 4), vac(0, 4), vac(0, 4), 16, 1, 4, 16])
+    engine, _ = make_engine(config, events, robot)
+    first = await engine.submit(JobRequest(rooms=["kitchen"]))
+    second = await engine.submit(JobRequest(rooms=["kitchen"], no_idle_wait=True))
+    await engine.wait()
+    assert (first.state, second.state) == ("done", "done"), second.message
+    assert robot.left_at_sends[1] == 3  # the queued job waited out err 4: nobody need be there by then
+    assert "no_idle_wait_dropped" in [r["code"] for r in events.recent()]
+
+
 async def test_unexpected_error_fails_job(config, events):
     class Broken(FakeRobot):
         async def _raw(self, method, params):

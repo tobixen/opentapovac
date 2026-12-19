@@ -126,15 +126,19 @@ class IdleWatch:
     it has held for `settle` s, unless `standby_ok` is off; `standby` then tells
     the caller.  Before a send that is right; during a run it is not, since the
     robot also stands in standby off the dock (at a doorstep, say).
+
+    `lifted_ok` (a human is next to it): standby or sleep counts at once, also lifted (err 4, which
+    only its button clears), and `standby` stays off.  Any other error still waits: a stuck robot
+    is not sent off.
     """
 
-    def __init__(self, settle: float, standby_ok: bool = True):
-        self.settle, self.standby_ok = settle, standby_ok
+    def __init__(self, settle: float, standby_ok: bool = True, lifted_ok: bool = False):
+        self.settle, self.standby_ok, self.lifted_ok = settle, standby_ok, lifted_ok
         self._since: float | None = None
         self.standby = False
 
     def feed(self, o: Observation) -> bool:
-        if o.status == DRYING:
+        if o.status == DRYING or (self.lifted_ok and o.status in STANDING and set(o.errors) <= {4}):
             return True
         self.standby = self.standby_ok and o.status in STANDING and not o.errors
         if o.status in CHARGING or self.standby:
@@ -248,8 +252,9 @@ class Monitor:
                 self.phase = "running"
                 ev.append(Event("info", "started", "run started"))
             elif o.t - self.sent_at > self.p.start_timeout:
+                hint = "; it is lifted: press its button" if o.status in STANDING and 4 in o.errors else ""
                 return ev + self._fail(
-                    f"run did not start within {self.p.start_timeout:.0f} s ({status_text(o.status)})"
+                    f"run did not start within {self.p.start_timeout:.0f} s ({status_text(o.status)}){hint}"
                 )
         if self.phase != "running":
             return ev

@@ -278,6 +278,13 @@ Where the build differs from the text above:
   off the dock (at a doorstep, waiting to be carried), so there it counts
   only as giving up, after `gave_up_after`.  A run that goes back to the
   base without ever cleaning fails after `start_timeout`.
+  With `no_idle_wait` (someone is next to the robot), standby or sleep
+  counts at once, also lifted (err 4), where it would otherwise wait for
+  its button; any other error still waits.  Charging still settles.
+  Only the wait before the job's first send (after a carry to another
+  floor too), and not for a queued job, which may run when nobody is
+  there.  If the robot refuses the run with err 4
+  pending, the start timeout says to press its button.
 * **Lifted into standby asks a human** (`lifted_standby`), in any run:
   standby with err 4 goes on only once the robot's button is pressed
   (2026-09-26: carried after the run, it sat there 5 minutes and the job

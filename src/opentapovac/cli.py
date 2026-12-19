@@ -77,6 +77,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--sequential", action="store_true", help="one run per room instead of one multi-room run")
     c.add_argument("--map", help="the map the rooms are on, by name or id (default: the one with the base)")
     c.add_argument("--force", action="store_true", help="allow forbidden rooms and an unlocked map")
+    c.add_argument(
+        "--no-idle-wait",
+        action="store_true",
+        help="send the run to a robot in standby at once, also lifted (err 4): for when you are next to it",
+    )
     c.add_argument("--wait", action="store_true", help="with a daemon: follow the job until it ends")
 
     a = sub.add_parser(
@@ -126,6 +131,7 @@ def request_from_args(args: argparse.Namespace) -> JobRequest:
         thorough=args.thorough,
         force=args.force,
         map=args.map,
+        no_idle_wait=args.no_idle_wait,
     )
 
 

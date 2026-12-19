@@ -136,9 +136,9 @@ async def test_unknown_map(config, events):
         await engine.submit(JobRequest(rooms=["1"], map="cellar"))
 
 
-async def attic_job(config, events, **kw):
+async def attic_job(config, events, no_idle_wait=False, **kw):
     engine, robot = two_maps(config, events, **kw)
-    job = await engine.submit(JobRequest(rooms=["loft"], map="attic"))
+    job = await engine.submit(JobRequest(rooms=["loft"], map="attic", no_idle_wait=no_idle_wait))
     await until(lambda: job.question is not None or not job.active)
     return engine, robot, job
 
@@ -159,6 +159,18 @@ async def test_job_in_the_attic(config, events):
     assert "gave up" not in job.message
     assert Track(None).map_id is None
     assert engine.track.map_id == ATTIC
+
+
+async def test_no_idle_wait_holds_across_the_carry(config, events):
+    # charging on the base: it waits for idle before the carry question, and the flag is for after it
+    engine, robot, job = await attic_job(config, events, no_idle_wait=True, statuses=(5,))
+    assert "attic" in job.question.text
+    robot.statuses = [vac(0, 4)] * 4 + [vac(1), vac(1), vac(0)]
+    engine.answer(job.id, "done")
+    await engine.wait()
+    assert job.state == "done", job.message
+    assert runs(robot) == [[1]]
+    assert robot.left_at_sends[0] > 3  # put down lifted, and sent at once, without its button
 
 
 async def test_attic_job_cancelled_switches_back(config, events):

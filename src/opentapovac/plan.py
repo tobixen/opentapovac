@@ -39,6 +39,10 @@ class JobRequest:
     thorough: bool = False
     #: the map the rooms are on, by id or name; None: the one with the base
     map: int | str | None = None
+    #: a human is next to the robot: standby counts as idle at once, also lifted (err 4, which only its button
+    #: clears), so a run goes out without the button; other errors and charging still wait.  First run only,
+    #: and not if the job is queued
+    no_idle_wait: bool = False
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> JobRequest:

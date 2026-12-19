@@ -114,6 +114,7 @@ list of options.
 opentapovac clean kitchen "outer hall"      # one run, rooms in this order
 opentapovac clean --mop --sequential hall 6 # one run per room
 opentapovac clean --thorough kitchen        # mop twice, with extra water
+opentapovac clean --no-idle-wait kitchen    # standing next to it: send at once
 opentapovac status | stop | home | rooms | log
 opentapovac answer done                     # "carry the robot into ..."
 opentapovac map map.png                     # map with the last 12 h of tracks
@@ -129,6 +130,14 @@ water tank).  With a daemon running, every command goes through it and
 `clean` returns at once; `--wait` follows the job.  A job started while
 another runs is queued and runs in turn; Stop, or a job that fails or is
 stopped, drops the queue.
+
+A run goes out once the robot is idle: back on the base for a minute,
+or in standby without an error.  Lifted (error 4, after it has been
+carried) it waits for its button.  Standing next to the robot,
+`--no-idle-wait` (`"no_idle_wait": true` to the daemon's `/jobs`) sends
+the run at once to a robot in standby, lifted or not; with any other
+error (stuck, say) it still waits.  It holds for the job's first run
+only, and not for a job that has to queue: by then nobody may be there.
 
 While the robot works, a progress line comes every minute (percent done,
 vacuuming or mopping, room, the position the robot reports with its room

@@ -36,6 +36,11 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   position points at mislocalization, a right one and a wrong route at
   the robot's own planner.
 
+* `opentapovac clean --no-idle-wait`, for someone next to the robot:
+  the run is sent at once to a robot in standby, also one that was
+  lifted (err 4) and would otherwise wait for its button.  Any other
+  error still waits, and so do the job's later runs and a queued job.
+
 ### Changed
 
 * "Vacuum then mop" in several rooms is sent as two runs, as the robot
