@@ -208,6 +208,12 @@ defaults, nulls left out by Gson (*from app*; OpenTapoVac sends exactly this):
   the run and 0 after the tank was refilled).
 * Room run with `clean_type 2` (vacuum only) sent while drying: drying
   stops and the robot goes straight to 1.  Back home: 4 → 19 → 17 → 5.
+* 2026-12-19, a vacuum run of four rooms sent while drying: status 11
+  (goto point) from the first poll to the end, never 1, while
+  `clean_percent` and `clean_area` grew; then 4 → 19 → 17 as usual.  The
+  evening before, a `gotoPoint` had been sent on the way home and the
+  robot went home by itself instead; perhaps it kept that.  A watched run
+  takes 11 as cleaning, unless it was guided home during the run.
 * `getCleanAttr {"type": "global"}` → `clean_type 0, suction 2, cistern 2,
   clean_number 1, density 1` (the app's global defaults here).
 

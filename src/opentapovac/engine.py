@@ -29,6 +29,7 @@ from .monitor import (
     AT_BASE,
     CLEANING,
     GOING_HOME,
+    GOING_TO_POINT,
     STANDING,
     Ask,
     HomeGuide,
@@ -212,6 +213,7 @@ class Engine:
         self._map: dict[str, Any] | None = None
         #: guiding the robot home by the home route: once until it is seen at the base, a few times a day
         self._guide: HomeGuide | None = None
+        self._goto_as_cleaning = False  # see `_observe`
         self._guided = False
         self._guide_times: list[float] = []
         self._route_warned: set[str] = set()
@@ -1349,7 +1351,10 @@ class Engine:
     async def _observe(self, probe: bool = False, mop_when_cleaning: bool = False) -> Observation:
         """The status; with `probe`, also the mop, the progress and the battery (once a minute).
 
-        `mop_when_cleaning`: the mop on every poll while cleaning, so a short mop pass isn't missed.
+        `mop_when_cleaning`: the mop on every poll while cleaning, so a short mop pass isn't missed.  It is
+        also for a run being watched: there "going to a point" is taken as cleaning, unless the robot has
+        been guided home in it.  On 2026-12-19 it said so through a whole run, a day after a guide's `gotoPoint`
+        that it left for its own way home; `_goto_as_cleaning` is then set.
         """
         vac = await self.robot.vac_status()
         try:
@@ -1357,6 +1362,10 @@ class Engine:
         except RobotError:
             clean = None
         o = Observation.from_replies(self.clock(), vac, clean)
+        # not once guided in this run: the guide is done as it sends it home, while its last goto may still show
+        if mop_when_cleaning and o.status == GOING_TO_POINT and self._guide is None:
+            o = dataclasses.replace(o, status=CLEANING)
+            self._goto_as_cleaning = True
         self._note_floor(o.status)
         if not probe:
             if mop_when_cleaning and o.status == CLEANING:
@@ -1502,6 +1511,7 @@ class Engine:
             for ev in m.step(job.own_start):
                 self._emit(ev.level, ev.msg, ev.code, job)
         self._guide = None
+        self._goto_as_cleaning = goto_told = False
         probed_at = float("-inf")
         posed: Ask | None = None
         posed_at, told = 0.0, False
@@ -1543,6 +1553,10 @@ class Engine:
                         mins = (self.clock() - lost_since) / 60
                         self._emit("alert", f"no contact with the robot for {mins:.0f} min", "no_contact", job)
                     continue
+                if self._goto_as_cleaning and not goto_told:
+                    goto_told = True
+                    msg = 'the robot says "going to a point" during the run: taken as cleaning'
+                    self._emit("warn", msg, "goto_as_cleaning", job)
                 if lost_told:
                     self._emit("info", "contact with the robot is back", "contact", job)
                 lost_since, lost_told = None, False

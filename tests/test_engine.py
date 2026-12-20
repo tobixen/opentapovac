@@ -1988,3 +1988,28 @@ async def test_map_without_pixels_is_an_error_and_not_kept(config, events):
         await engine.map_png()
     robot.map_data_reply = make_map()
     assert (await engine.map_png()).startswith(b"\x89PNG")
+
+
+async def test_going_to_a_point_while_cleaning_counts_as_cleaning(config, events):
+    """2026-12-19: through a whole vacuum run the robot said "going to a point" (11), never cleaning (1).
+
+    The job failed at the start timeout, and the mop run was never sent.
+    """
+    robot = FakeRobot([16, *[11] * 20, 4, 19, 16, *A_RUN])
+    robot.clean_info_reply = {"clean_percent": 100}
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen", "outer hall"], mode="vac_then_mop"))
+    assert job.state == "done", job.message
+    sends = [p for m, p in robot.sent if m == "runCleanTask"]
+    assert [{a["clean_type"] for a in p["area_list"]} for p in sends] == [{2}, {1}]  # vacuum, then mop
+    assert "goto_as_cleaning" in [r["code"] for r in events.recent()]
+
+
+async def test_going_to_a_point_after_a_guide_is_not_cleaning(config, events):
+    """The guide is done once it sends the robot home; an 11 still read after that is its last goto."""
+    config.home_route = ["outer hall", "kitchen"]
+    robot = FakeRobot([*LOST_ON_THE_WAY_HOME[:-3], 11, *LOST_ON_THE_WAY_HOME[-3:]])
+    engine, _ = make_engine(config, events, robot)
+    await engine.run(JobRequest(rooms=["outer hall"], mode="vac"))
+    assert "setSwitchCharge" in [m for m, _ in robot.sent]
+    assert "goto_as_cleaning" not in [r["code"] for r in events.recent()]

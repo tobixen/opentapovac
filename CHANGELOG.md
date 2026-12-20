@@ -48,6 +48,9 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 
 ### Fixed
 
+* A run that the robot reports as "going to a point" the whole time, as
+  it did on 2026-12-19, is no longer failed as not started; the mop run
+  of "vacuum then mop" was then never sent.
 * Reading the map while the robot is on another floor no longer replaces
   the rooms of the house.
 * A run from the app just after a job that never got going is no longer
