@@ -113,7 +113,7 @@ list of options.
 ```
 opentapovac clean kitchen "outer hall"      # one run, rooms in this order
 opentapovac clean --mop --sequential hall 6 # one run per room
-opentapovac clean --thorough kitchen        # mop twice, with extra water
+opentapovac clean --thorough kitchen        # mop twice: wet, then dry
 opentapovac clean --no-idle-wait kitchen    # standing next to it: send at once
 opentapovac status | stop | home | rooms | log
 opentapovac answer done                     # "carry the robot into ..."
@@ -150,7 +150,12 @@ thinks it is in.
 vacuums all the rooms and one that mops them all: left to one run, the
 robot has vacuumed only the first room.  `split_passes: false` in the
 config turns this off.  `--thorough` ("Thorough" on the web page,
-`thorough: true` in a preset) mops twice, with the most water.
+`thorough: true` in a preset) mops each room twice before the next
+one, first with the most water, then with the water off, each pass a run of
+its own so that the robot washes the mop at the base in between.  It
+takes two trips to the base per room.  `--passes` (or `passes` in the
+defaults, if above 2) sets how many such runs a room gets, the first
+one wet; the vacuuming then has the default passes.
 
 After each run the recorded track is compared with the map, and the log
 says how many square metres of each room were covered.  Rooms the robot

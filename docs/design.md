@@ -316,9 +316,16 @@ Where the build differs from the text above:
   mopped by then.
 * **Vacuum then mop in several rooms is two runs** (`split_passes`), as
   in one run only the first room was vacuumed, several times on
-  2026-12-16; why is unknown (two rooms were, on 2026-09-25).  Thorough
-  splits one room, too: the robot has one `clean_number` for both passes.
-  Not for carry rooms or without a base.
+  2026-12-16; why is unknown (two rooms were, on 2026-09-25).  Not for
+  carry rooms or without a base.
+* **Thorough is one run per mop pass:** the vacuuming of all the rooms as
+  one run, then room by room a wet run (`WATER_MAX`) and one with the
+  water off (`WATER_DAMP`, 0): the mop is washed at the base before
+  each pass, and the floor is wiped dry while still wet.  Sequenced
+  here, not by the robot: its own `clean_number` 2 neither washes in
+  between nor changes the water.  A mop run with the water off is
+  untried on the robot.  `passes` counts these runs.  Carry rooms and maps
+  without a base keep one run, mopping twice with the most water.
 * **A run that left no record, below 100 %, is waited for** when another
   is to follow: on the base for more than `settle` it may only be
   recharging, and the mopping would start on a half-vacuumed floor.

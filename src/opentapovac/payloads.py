@@ -48,8 +48,10 @@ def goto_payload(x: int, y: int) -> dict[str, Any]:
     return {"switch": True, "point": [x, y]}
 
 
-#: water levels 0-3 (app `RobotParamValue.CisternLevel`)
+#: water levels 0 (off) to 3 (app `RobotParamValue.CisternLevel`)
 WATER_MAX = 3
+#: the second mop runs of a thorough cleaning: the floor and the mop are wet already
+WATER_DAMP = 0
 
 
 @dataclass(frozen=True)

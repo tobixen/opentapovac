@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--suction", type=int)
     c.add_argument("--water", type=int, help="water level (cistern)")
     c.add_argument("--passes", type=int)
-    c.add_argument("--thorough", action="store_true", help="mop twice, with the most water")
+    c.add_argument("--thorough", action="store_true", help="mop each room twice, wet then dry")
     c.add_argument("--sequential", action="store_true", help="one run per room instead of one multi-room run")
     c.add_argument("--map", help="the map the rooms are on, by name or id (default: the one with the base)")
     c.add_argument("--force", action="store_true", help="allow forbidden rooms and an unlocked map")

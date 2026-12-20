@@ -133,18 +133,35 @@ def test_other_modes_are_not_split(config, table, mode):
     assert len(plan(JobRequest(rooms=["hall", "kitchen"], mode=mode), table, config)) == 1
 
 
-def test_thorough_mops_twice_with_more_water_and_vacuums_once(config, table):
-    vacuum, mop = plan(JobRequest(rooms=["hall"], thorough=True), table, config)
-    assert (vacuum.items[0][1].mode, vacuum.items[0][1].passes) == ("vac", 1)
-    s = mop.items[0][1]
-    assert (s.mode, s.passes, s.water) == ("mop", 2, 3)
-    assert "2 ×" in mop.describe()
-    assert "extra water" in mop.describe()
+def mop_runs(runs):
+    return [(r.rooms[0].label, r.items[0][1].water, r.items[0][1].passes) for r in runs if len(r.items) == 1]
+
+
+def test_thorough_vacuums_once_then_mops_each_room_wet_then_damp(config, table):
+    """Each mop pass is a run of its own, so the mop is washed at the base in between."""
+    vacuum, *mops = plan(JobRequest(rooms=["hall", "kitchen"], thorough=True), table, config)
+    assert [(r.label, s.mode, s.passes) for r, s in vacuum.items] == [("hall", "vac", 1), ("kjøkken", "vac", 1)]
+    assert {s.mode for r in mops for _, s in r.items} == {"mop"}
+    assert mop_runs(mops) == [("hall", 3, 1), ("hall", 0, 1), ("kjøkken", 3, 1), ("kjøkken", 0, 1)]
+    assert "extra water" in mops[0].describe()
+    assert "no water" in mops[1].describe()
+
+
+def test_thorough_mop_only_has_no_vacuum_run(config, table):
+    runs = plan(JobRequest(rooms=["hall"], thorough=True, mode="mop"), table, config)
+    assert mop_runs(runs) == [("hall", 3, 1), ("hall", 0, 1)]
+
+
+def test_thorough_vacuum_and_mop_vacuums_with_the_wet_pass(config, table):
+    wet, damp = plan(JobRequest(rooms=["hall"], thorough=True, mode="vac_and_mop"), table, config)
+    assert (wet.items[0][1].mode, wet.items[0][1].water) == ("vac_and_mop", 3)
+    assert (damp.items[0][1].mode, damp.items[0][1].water) == ("mop", 0)
 
 
 def test_thorough_leaves_what_was_asked_for(config, table):
-    _, mop = plan(JobRequest(rooms=["hall"], thorough=True, water=1, passes=3), table, config)
-    assert (mop.items[0][1].passes, mop.items[0][1].water) == (3, 1)
+    """passes: the mop runs per room, the first one wet; water: that of the wet one."""
+    _, *mops = plan(JobRequest(rooms=["hall"], thorough=True, water=2, passes=3), table, config)
+    assert mop_runs(mops) == [("hall", 2, 1), ("hall", 0, 1), ("hall", 0, 1)]
 
 
 def test_thorough_without_mopping_is_refused(config, table):
@@ -160,5 +177,5 @@ def test_thorough_without_a_base_stays_one_run(config, table):
 
 def test_thorough_is_never_less_than_the_default(config, table):
     config.defaults.passes = 3
-    _, mop = plan(JobRequest(rooms=["hall"], thorough=True), table, config)
-    assert mop.items[0][1].passes == 3
+    _, *mops = plan(JobRequest(rooms=["hall"], thorough=True), table, config)
+    assert len(mops) == 3

@@ -19,7 +19,8 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   the robot missed is sent again, once, and an alert comes when much less
   of a room than usual was covered (something in the way).
 * Thorough cleaning (`--thorough`, a checkbox on the web page): mops
-  twice, with extra water.
+  each room twice, first with extra water, then with the water off, and sends
+  the robot back to the base to wash the mop before each pass.
 * The log names who sent each command (login, address and browser), and
   warns when the robot leaves the base without a command from here.
 * Going home from the base's room and leaving it, the robot is paused and

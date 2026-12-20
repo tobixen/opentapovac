@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .config import Config
-from .payloads import MODE_LABELS, WATER_MAX, Settings
+from .payloads import MODE_LABELS, WATER_DAMP, WATER_MAX, Settings
 from .rooms import Room, RoomError, RoomTable
 
 
@@ -34,8 +34,10 @@ class JobRequest:
     sequential: bool = False
     #: allow forbidden rooms and an unlocked map
     force: bool = False
-    #: mop twice, with the most water, where `passes` and `water` don't say otherwise.  The vacuuming is as usual,
-    #: but for rooms the robot is carried to and on maps without a base: one run there, so both are done twice
+    #: mop each room twice, where `passes` doesn't say otherwise: wet (the most water, or `water`), then dry, as
+    #: runs of their own, so the mop is washed in between.  `passes` counts those runs per room, and the
+    #: vacuuming has the default passes.  For rooms the robot is carried to and on maps without a base: one
+    #: run there, mopping twice with the most water, so it vacuums twice too
     thorough: bool = False
     #: the map the rooms are on, by id or name; None: the one with the base
     map: int | str | None = None
@@ -78,6 +80,7 @@ def _describe(s: Settings) -> str:
         MODE_LABELS[s.mode]
         + (f" {s.passes} ×" if s.passes != 1 else "")
         + (", extra water" if s.water >= WATER_MAX and s.mode != "vac" else "")
+        + (", no water" if s.water <= WATER_DAMP and s.mode != "vac" else "")
     )
 
 
@@ -112,9 +115,9 @@ def plan(
 ) -> list[Run]:
     """The runs for `req`; things the requester should know are appended to `warnings`.
 
-    "Vacuum then mop" in several rooms becomes a run that vacuums them all and one that mops them all; so it
-    does in one room if thorough, as the robot has one number of passes for both.  Not for rooms the robot is
-    carried to, nor without a base (`has_base`) to fit the mop at.
+    "Vacuum then mop" in several rooms becomes a run that vacuums them all and one that mops them all.
+    Thorough: the vacuuming as one run, then each room's mop passes, wet then dry, as runs of their own.
+    Neither for rooms the robot is carried to, nor without a base (`has_base`) to fit and wash the mop at.
     """
     if not req.rooms:
         raise PlanError("no rooms given")
@@ -154,7 +157,9 @@ def plan(
     groups = [[i] for i in items] if req.sequential else [items]
     runs = []
     for g in groups:
-        if mode == "vac_then_mop" and has_base and (req.thorough or (config.split_passes and len(g) > 1)):
+        if req.thorough and has_base:
+            runs += _thorough(g, settings, d.passes)
+        elif mode == "vac_then_mop" and has_base and config.split_passes and len(g) > 1:
             vacuum = dataclasses.replace(
                 settings, mode="vac", passes=req.passes if req.passes is not None else d.passes
             )
@@ -163,3 +168,16 @@ def plan(
         else:
             runs.append(Run(g))
     return carried + runs
+
+
+def _thorough(items: list[tuple[Room, Settings]], settings: Settings, vacuum_passes: int) -> list[Run]:
+    """A vacuum run of them all if "vacuum then mop", then room by room: `settings.passes` mop runs, wet then dry."""
+    runs = []
+    if settings.mode == "vac_then_mop":
+        runs.append(Run([(r, dataclasses.replace(settings, mode="vac", passes=vacuum_passes)) for r, _ in items]))
+    for r, _ in items:
+        for i in range(settings.passes):
+            mode = "vac_and_mop" if i == 0 and settings.mode == "vac_and_mop" else "mop"
+            water = settings.water if i == 0 else min(settings.water, WATER_DAMP)
+            runs.append(Run([(r, dataclasses.replace(settings, mode=mode, passes=1, water=water))]))
+    return runs

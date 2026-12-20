@@ -66,12 +66,13 @@ async def test_job_lifecycle(make_client):
 
 
 async def test_thorough_job(make_client):
-    client, engine, robot = await make_client()
+    client, engine, robot = await make_client((16, 1, 4, 16, 1, 4, 16))
+    robot.clean_info_reply = {"clean_percent": 100}  # below, it asks before the next run
     r = await client.post("/jobs", json={"rooms": ["kitchen"], "mode": "mop", "thorough": True})
     assert r.status == 201
     await engine.wait()
-    item = robot.sent[0][1]["area_list"][0]
-    assert (item["clean_number"], item["cistern"]) == (2, 3)
+    items = [p["area_list"][0] for _, p in robot.sent]
+    assert [(i["clean_number"], i["cistern"]) for i in items] == [(1, 3), (1, 0)]  # wet, then with the water off
     r = await client.post("/jobs", json={"rooms": ["kitchen"], "mode": "vac", "thorough": True})
     assert r.status == 400
     await client.close()
