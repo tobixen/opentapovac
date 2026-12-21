@@ -417,6 +417,15 @@ def test_no_progress_warned_once():
     assert codes(events).count("no_progress") == 1
 
 
+def test_no_progress_not_reset_by_a_relocation():
+    # 22:47 log: status 1 throughout 22:38-22:54 at the doorstep, only a 20 s relocation (a flag, not a status)
+    m = Monitor(sent_at=0, params=P)
+    feed(m, [obs(20, 1, percent=45), obs(80, 1, percent=45)])
+    events = feed(m, [obs(200, 1, relocating=True, percent=45), obs(220, 1, relocating=False, percent=45)])
+    events += feed(m, [obs(340, 1, percent=45)])
+    assert codes(events).count("no_progress") == 1
+
+
 def test_no_progress_only_while_cleaning():
     m = Monitor(sent_at=0, params=P)
     events = feed(m, [obs(20, 1, percent=45), obs(80, 15, percent=45), obs(700, 15, percent=45)])

@@ -118,10 +118,10 @@
   longer missed.)
 * **The kitchen doorstep** is lost in both directions: check for
   obstacles, or a ramp; a no-go line in front of the living room keeps the
-  planner out of it when the living room is not in the run.  The
-  `no_progress` warning resets on any status but cleaning, so a robot
-  flipping between cleaning and relocating there never trips it: check the
-  22:47 log, and count any active status as working if so.
+  planner out of it when the living room is not in the run.  (The
+  22:47 log has it "cleaning" all through 22:38-22:54, relocating once
+  for 20 s, which is a flag beside the status: the `no_progress` warning
+  would have fired, and a test pins that.)
 * **Progress line tests:** nothing covers `getCleanInfo`, `getMopState` or
   the battery failing during a probe, or `vacuum_first` passed on from a
   vacuum-then-mop run; `test_progress_logged_every_minute` pins exactly 3
