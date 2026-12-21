@@ -33,7 +33,7 @@ class Config:
     timezone: str | None = None
     defaults: Defaults = field(default_factory=Defaults)
     #: keyed by robot room name or id, values like {"aliases": [...], "forbidden": True};
-    #: flags: forbidden, carry_in, carry_out
+    #: flags: forbidden, carry_in, carry_out, dock (the base's room, if the map doesn't tell)
     rooms: dict[int | str, dict[str, Any]] = field(default_factory=dict)
     #: {"first": [rooms], "last": [rooms]}: the order of rooms within a run
     order: dict[str, list[int | str]] = field(default_factory=dict)

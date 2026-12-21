@@ -726,16 +726,18 @@ class Engine:
     # --- out of the base's room on the way home ---
 
     def _dock_room(self) -> Room | None:
-        """The room the base stands in, from the map; None if the map doesn't say, or two rooms are near."""
+        """The room the base stands in: the one room the map puts next to the base, if the room table has it;
+        else the first room with `dock: true` in the config (the flag is not per map), else None."""
+        configured = next((r for r in self.rooms if r.dock), None)
         xy = ((self._map or {}).get("real_charge_coor") or [0, 0])[:2]
         if not any(xy):
-            return None
+            return configured
         try:
             near = mapimg.rooms_near(self._map, xy, 100)
         except Exception:  # noqa: BLE001 — as in _room_ids_now
-            return None
+            return configured
         rid = next(iter(near)) if len(near) == 1 else None
-        return next((r for r in self.rooms if r.id == rid), None)
+        return next((r for r in self.rooms if r.id == rid), configured)
 
     def _rooms_at(self, xy: tuple[int, int], radius: float) -> set[int] | None:
         try:
@@ -841,6 +843,12 @@ class Engine:
         """Warn about home-route rooms the robot doesn't have, or that are forbidden; once per problem."""
         if not len(self.rooms) or not self._has_base():
             return
+        docks = [r.label for r in self.rooms if r.dock]
+        if len(docks) > 1:
+            problem = f"dock: true on {', '.join(docks)}: only {docks[0]} is used as the base's room"
+            if problem not in self._route_warned:
+                self._route_warned.add(problem)
+                self._emit("warn", problem, "config")
         routes = [("waypoints.home_route", self.config.home_route)]
         routes += [(f"{r.label}'s home_route", r.home_route) for r in self.rooms if r.home_route]
         for where, route in routes:

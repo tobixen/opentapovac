@@ -79,7 +79,7 @@ robot: {host: 192.0.2.10}
 timezone: Europe/Oslo
 defaults: {mode: vac_then_mop, suction: 2, water: 2, passes: 1}
 rooms:                       # keyed by the robot's room name or id
-  "kjøkken": {aliases: [kitchen]}
+  "kjøkken": {aliases: [kitchen], dock: true}  # the base's room, if the map can't tell
   6: {aliases: [outer hall]}
   stairs: {forbidden: true}  # refused without --force
   "bedroom 2": {carry_in: true}    # can't get in by itself
@@ -180,7 +180,8 @@ room's own `home_route`), then sent home.  `goto` does the same by hand:
 it sends the robot to a floor spot in a room, or to a point, outside the
 no-go zones.  Like Stop and Home, it ends the current job.
 
-Going home from the room the base stands in (from the map), the robot
+Going home from the room the base stands in (from the map, or the
+room with `dock: true` when the base is on a border), the robot
 has no reason to leave that room.  If it does, and is more than 30 cm
 from any part of the room on two looks in a row, it is paused and an
 alert asks for it to be carried back; once lifted and put down it is

@@ -55,3 +55,10 @@ def test_home_route_per_room(config):
     table = RoomTable.from_map(make_map(), rooms)
     assert table.resolve("outer hall").home_route == ["kitchen"]
     assert table.resolve("kitchen").home_route is None  # the default route
+
+
+def test_dock_room_flag(config):
+    rooms = {**config.rooms, "kjøkken": {"aliases": ["kitchen"], "dock": True}}
+    table = RoomTable.from_map(make_map(), rooms)
+    assert table.resolve("kitchen").dock
+    assert not table.resolve("outer hall").dock

@@ -322,7 +322,7 @@ def print_job(j: dict[str, Any]) -> None:
 
 def print_rooms(rooms: list[dict[str, Any]]) -> None:
     for r in rooms:
-        flags = [f for f in ("forbidden", "carry_in", "carry_out") if r.get(f)]
+        flags = [f for f in ("forbidden", "carry_in", "carry_out", "dock") if r.get(f)]
         print(f"{r['id']:>3}  {r['label']}" + (f"  ({', '.join(flags)})" if flags else ""))
 
 

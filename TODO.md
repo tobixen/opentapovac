@@ -33,7 +33,6 @@
   answers "done" instead).  Watch the first real use.
 * **The laptop CLI reaches broxbox06 only through an ssh tunnel**:
   `DaemonClient` has no basic auth for the nginx front.
-* `dock: true` in the room config is read by nothing.
 
 ## From the review of the track fix (2026-10-01)
 

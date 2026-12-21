@@ -227,7 +227,7 @@ robot: {host: 10.47.128.10, credentials: ~/.config/tapo/credentials.yaml}
 timezone: Europe/Oslo
 defaults: {mode: vac_then_mop, suction: 2, water: 2, passes: 1}
 rooms:            # keyed by robot room name or id; names come from the robot
-  "kjøkken": {aliases: [kitchen], dock: true}   # dock: not read yet
+  "kjøkken": {aliases: [kitchen], dock: true}   # the base's room when the map is unclear
   6: {aliases: [outer hall, ytre gang]}
   "bedroom 2": {carry_in: true}
   "living room": {carry_out: true}

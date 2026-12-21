@@ -30,6 +30,8 @@ class Room:
     carry_out: bool = False
     #: lost here on the way home: these rooms in turn, then home; None: the config's `home_route`
     home_route: list[int | str] | None = None
+    #: the base stands here: for when the map doesn't place it in one room
+    dock: bool = False
 
     @property
     def label(self) -> str:
@@ -42,7 +44,7 @@ class RoomTable:
         self._rooms: list[Room] = []
         for rid, name in rooms:
             conf = room_config.get(rid) or room_config.get(str(rid)) or (room_config.get(name) if name else None) or {}
-            flags = {k: bool(conf.get(k, False)) for k in ("forbidden", "carry_in", "carry_out")}
+            flags = {k: bool(conf.get(k, False)) for k in ("forbidden", "carry_in", "carry_out", "dock")}
             route = conf.get("home_route")
             route = None if route is None else list(route)
             self._rooms.append(Room(rid, name, list(conf.get("aliases", [])), **flags, home_route=route))

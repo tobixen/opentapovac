@@ -24,7 +24,9 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 * The log names who sent each command (login, address and browser), and
   warns when the robot leaves the base without a command from here.
 * Going home from the base's room and leaving it, the robot is paused and
-  someone is asked to carry it back; it goes on home once put down.
+  someone is asked to carry it back; it goes on home once put down.  When
+  the map puts the base on a room border, `dock: true` in the room config
+  says which room it is.
 * `opentapovac status` and the web page show the robot's clock offset
   and its quiet hours (do-not-disturb) in the house's time, with the time
   until they start or end, and a run starting inside the quiet hours

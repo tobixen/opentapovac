@@ -1833,6 +1833,46 @@ async def test_left_the_dock_room_on_the_way_home_is_paused_until_carried(config
     assert engine.watch_delay() == config.watch_interval
 
 
+async def test_base_on_a_room_border_takes_the_dock_room_from_the_config(config, events):
+    """The map puts the base next to two rooms: `dock: true` in the room config says which one."""
+    config.rooms["kjøkken"]["dock"] = True
+    robot = FakeRobot([vac(4)])
+    robot.map_data_reply = make_map(real_charge_coor=[500, 100, 0])
+    pts = [(1, 0), (200, 200)]
+    robot.path = lambda: (7, pts)
+    engine, _ = make_engine(config, events, robot)
+    for p in [None, (900, 200), (950, 200)]:
+        if p:
+            pts.append(p)
+        await engine.watch_step()
+    assert robot.sent[-1] == ("setRobotPause", {"pause": True})
+    assert "dock_room_unknown" not in [r["code"] for r in events.recent()]
+
+
+async def test_the_map_wins_over_dock_true_when_it_is_clear(config, events):
+    """The base clearly in the kitchen: a `dock: true` on another room does not move it."""
+    config.rooms[6]["dock"] = True
+    robot = FakeRobot([vac(4)])
+    pts = [(1, 0), (200, 200)]
+    robot.path = lambda: (7, pts)
+    engine, _ = make_engine(config, events, robot)
+    for p in [None, (900, 200), (950, 200)]:
+        if p:
+            pts.append(p)
+        await engine.watch_step()
+    assert robot.sent[-1] == ("setRobotPause", {"pause": True})
+    alert = next(r for r in events.recent() if r["code"] == "left_dock_room")
+    assert "carry it to kjøkken" in alert["msg"]
+
+
+async def test_more_than_one_dock_true_is_warned_about(config, events):
+    config.rooms["kjøkken"]["dock"] = True
+    config.rooms[6]["dock"] = True
+    make_engine(config, events, FakeRobot([vac(6)]))
+    warned = [r["msg"] for r in events.recent() if r["code"] == "config"]
+    assert any("dock: true" in m and "kjøkken" in m for m in warned)
+
+
 async def test_going_home_from_another_room_is_left_alone(config, events):
     robot = FakeRobot([vac(4)])
     pts = [(1, 0), (900, 200)]
