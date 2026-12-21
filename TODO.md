@@ -139,6 +139,13 @@ that run ended as "going home" for 45 s, then standby, at 100 %.  To try:
   it left the kitchen searching, 2026-12-16.)
 * "Vacuum then mop" upstairs (with `--force`): the robot can carry the
   mops along unused, if they were wet when it left the base.
+* **Is the button needed upstairs?**  Both attic jobs of 2026-12-17
+  (12:19 and 19:58 UTC) went the same way: "done" pressed on the page,
+  then 40 s later the robot was cleaning, logged as `own_start` ("started
+  by itself (its button?)").  The daemon's log cannot tell a button press
+  from a start on its own, as it only sees the status change; the robot's
+  own clean records might say how a run was started (not checked yet).
+  To find out: press "done" upstairs and do not touch the button.
 
 ## From the runs of 2026-12-16
 
