@@ -7,6 +7,7 @@ import time
 import pytest
 
 from opentapovac import mapimg
+from opentapovac.codes import status_text
 from opentapovac.engine import AnswerError, Engine, JobRequest, PlanError
 from opentapovac.monitor import HomeGuide
 from opentapovac.payloads import STOP
@@ -926,7 +927,7 @@ async def test_watcher_backs_off_when_a_job_starts_meanwhile(config, events):
     assert robot.path_calls == []
 
 
-async def test_progress_logged_every_minute(config, events):
+async def test_progress_line_gives_what_the_robot_says(config, events):
     robot = FakeRobot([16, 1, 1, 1, 1, 1, 1, 1, 4, 16])
     robot.clean_info_reply = {"clean_time": 20, "clean_area": 9, "clean_percent": 45}
     robot.mop = True
@@ -934,7 +935,6 @@ async def test_progress_logged_every_minute(config, events):
     job = await engine.run(JobRequest(rooms=["kitchen"]))
     assert job.state == "done", job.message
     lines = [r["msg"] for r in events.recent() if r["code"] == "progress"]
-    assert len(lines) == 3  # polls every 20 s for ~180 s, a line a minute
     assert lines[0].startswith("45 %, 20 min, 9 m², mopping")
     assert "battery 88 %" in lines[0]
 
@@ -1048,6 +1048,77 @@ async def test_progress_leaves_out_what_the_robot_did_not_say(config, events):
     line = [r["msg"] for r in events.recent() if r["code"] == "progress"][0]
     assert line.startswith("20 %, vacuuming"), line
     assert "None" not in line
+
+
+@pytest.mark.parametrize(
+    ("method", "gone", "kept"),
+    [
+        ("getCleanInfo", ["20 %", " min", "m²"], ["vacuuming", "battery 88 %"]),
+        ("getMopState", ["vacuuming", "mopping"], ["20 %, 5 min, 3 m²", "battery 88 %"]),
+        ("getBatteryInfo", ["battery"], ["20 %, 5 min, 3 m², vacuuming"]),
+    ],
+)
+async def test_progress_line_without_a_failing_probe(config, events, method, gone, kept):
+    """Each probe on its own: one failing costs its part of the line, not the others, the line or the run."""
+    script = [16, 1, 1, 1, 1, 4, 16]
+    robot = FakeRobot(script)
+    robot.mop = False
+    robot.fail = {method: "timeout"}
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert job.state == "done", job.message
+    lines = [r["msg"] for r in events.recent() if r["code"] == "progress"]
+    ## What is kept is checked on lines taken while cleaning: a probe that
+    ## falls before or after (drying the mop, going home) says so instead,
+    ## whatever failed.
+    elsewhere = {status_text(code) for code in script if code != 1}
+    cleaning = [line for line in lines if not any(text in line for text in elsewhere)]
+    assert cleaning
+    for line in lines:
+        assert not any(g in line for g in gone), line
+        assert "None" not in line
+    for line in cleaning:
+        assert all(k in line for k in kept), line
+    assert "poll_failed" not in [r["code"] for r in events.recent()]
+
+
+async def test_progress_lines_a_progress_interval_apart(config, events):
+    """A line at the first poll of the run, then one each `progress_interval` (rounded up to a poll)."""
+    robot = FakeRobot([16, *[1] * 20, 4, 16])
+    engine, clock = make_engine(config, events, robot)
+    at = []
+    events.add_listener(lambda r: r["code"] == "progress" and at.append(clock.t))
+    job = await engine.run(JobRequest(rooms=["kitchen"]))
+    assert job.state == "done", job.message
+    poll, every = config.poll_interval, config.progress_interval
+    sent = 0.0  # the fake clock does not move before the run is sent: the first sleep is the follow loop's
+    assert at[0] == sent + poll
+    gaps = [b - a for a, b in zip(at, at[1:], strict=False)]
+    assert gaps
+    assert all(every <= g < every + poll for g in gaps), gaps
+
+
+@pytest.mark.parametrize(("mode", "warned"), [("vac_then_mop", True), ("vac", False), ("mop", False)])
+async def test_skipped_vacuum_pass_warned_for_vacuum_then_mop_only(config, events, mode, warned):
+    """The run's mode reaches the monitor: mopping from the start is a skipped vacuum pass in vac_then_mop."""
+    robot = FakeRobot([16, 1, 1, 1, 4, 16])
+    robot.mop = True
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"], mode=mode))
+    assert job.state == "done", job.message
+    assert ("skipped_vacuum" in [r["code"] for r in events.recent()]) is warned
+
+
+async def test_no_skipped_vacuum_warning_when_vacuum_then_mop_starts_with_the_vacuum(config, events):
+    robot = FakeRobot([16, 1, 1, 1, 1, 4, 16])
+    reads = iter([False, False])  # then the mop
+    robot.mop = lambda: next(reads, True)
+    engine, _ = make_engine(config, events, robot)
+    job = await engine.run(JobRequest(rooms=["kitchen"], mode="vac_then_mop"))
+    assert job.state == "done", job.message
+    codes = [r["code"] for r in events.recent()]
+    assert "skipped_vacuum" not in codes
+    assert codes.index("vacuum_pass") < codes.index("mop_pass")
 
 
 def _sends(robot):

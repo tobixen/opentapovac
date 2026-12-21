@@ -121,10 +121,9 @@
   22:47 log has it "cleaning" all through 22:38-22:54, relocating once
   for 20 s, which is a flag beside the status: the `no_progress` warning
   would have fired, and a test pins that.)
-* **Progress line tests:** nothing covers `getCleanInfo`, `getMopState` or
-  the battery failing during a probe, or `vacuum_first` passed on from a
-  vacuum-then-mop run; `test_progress_logged_every_minute` pins exactly 3
-  lines to the fake clock.
+* **Own-start test:** nothing covers a run the robot started itself
+  (`own_start`) turning `vacuum_first` off, so that a vac_then_mop job
+  mopping from the first poll does not warn `skipped_vacuum`.
 * ~~`gotoPoint`~~ works (2026-09-28), and so does the home route.
 
 ## Several maps (attic, 2026-12-15)
