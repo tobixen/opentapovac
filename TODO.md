@@ -103,6 +103,12 @@
   image.  The checkboxes and max age then filter without a round trip,
   and the event stream can add points live.  Costs the point-type colours
   and the coordinate transform in JS, next to mapimg.py.
+* **A no-go zone over a room's deepest spot fails `goto ROOM`.**
+  `room_spot()` returns one spot; `_floor_spot()` raises PlanError ("no
+  floor spot outside the no-go zones") if it lies in a zone, even when
+  the room has other floor.  Count no-go pixels as edge in the distance
+  transform (or rank candidates by depth and take the first outside a
+  zone).  Done when a test with a zone over the deepest spot passes.
 
 ## From the 2026-09-26 evening runs (field-notes.md)
 
