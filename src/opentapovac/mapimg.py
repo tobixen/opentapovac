@@ -134,14 +134,32 @@ def rooms_near(map_data: dict[str, Any], xy: tuple[float, float], radius: float 
 
 
 def room_spot(map_data: dict[str, Any], room_id: int) -> tuple[int, int] | None:
-    """A point (mm) on the floor of a room: its pixel nearest the room's centroid; None without pixels."""
+    """A point (mm) on the floor of a room, as far from its edge as it gets; None without pixels.
+
+    The edge is any pixel not of the room (wall, other room, unknown) and the
+    grid's border; distances count in 8-connected steps (a BFS distance
+    transform).  Of the deepest pixels, the one nearest the room's centroid.
+    """
     d = map_data
     w, res = d["width"], d["resolution"]
-    cells = [(i % w, i // w) for i, v in enumerate(pixels(d)) if v == room_id]
+    raw = pixels(d)
+    cells = {(i % w, i // w) for i, v in enumerate(raw) if v == room_id}
     if not cells:
         return None
+    steps = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+    depth = {c: 1 for c in cells if any((c[0] + dx, c[1] + dy) not in cells for dx, dy in steps)}
+    frontier = list(depth)
+    while frontier:
+        nxt = []
+        for x, y in frontier:
+            for dx, dy in steps:
+                n = (x + dx, y + dy)
+                if n in cells and n not in depth:
+                    depth[n] = depth[(x, y)] + 1
+                    nxt.append(n)
+        frontier = nxt
     cx, cy = sum(c for c, _ in cells) / len(cells), sum(r for _, r in cells) / len(cells)
-    col, row = min(cells, key=lambda c: (c[0] - cx) ** 2 + (c[1] - cy) ** 2)
+    col, row = min(cells, key=lambda c: (-depth[c], (c[0] - cx) ** 2 + (c[1] - cy) ** 2, c))
     ox, oy = d["real_origin_coor"][:2]
     return int(ox + col * res), int(oy + row * res)
 

@@ -48,6 +48,10 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
 
 * "Vacuum then mop" in several rooms is sent as two runs, as the robot
   has skipped the vacuuming in all but the first room (`split_passes`).
+* `goto ROOM`, and the rooms of the `home_route` when the robot is lost
+  on the way home, go to the spot of the room farthest from its walls,
+  not to the one nearest its centre, which in an L-shaped room could be
+  next to a wall.
 
 ### Fixed
 

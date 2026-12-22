@@ -95,6 +95,28 @@ def test_room_spot_is_on_the_room():
     assert room_spot(m, 99) is None
 
 
+def test_room_spot_keeps_off_the_walls():
+    import base64
+
+    import lz4.block
+
+    from opentapovac.mapimg import room_spot
+
+    # an L of room 1, five pixels wide, walled in: its centroid is near the
+    # inner corner, where the pixel nearest it touches the wall
+    w = h = 14
+    raw = bytearray(w * h)
+    for row in range(1, h - 1):
+        for col in range(1, w - 1):
+            if row <= 5 or col <= 5:
+                raw[row * w + col] = 1
+    m = make_map(w, h)
+    m["map_data"] = base64.b64encode(lz4.block.compress(bytes(raw), store_size=False)).decode()
+    col, row = (c // m["resolution"] for c in room_spot(m, 1))
+    near = {raw[r * w + c] for r in range(row - 2, row + 3) for c in range(col - 2, col + 3)}
+    assert near == {1}, (col, row)
+
+
 def test_is_floor():
     import base64
 
