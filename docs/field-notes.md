@@ -213,5 +213,6 @@ Everything was read back and compared afterwards.
 
 * The tool is designed in `design.md`; the robot tests to do first are
   in `tapo-clean-spec.md`.
-* A mop run after 09:00, to tell a do-not-disturb dry mop from a
-  hardware one; then fix the offset or the quiet hours (TODO.md).
+* Done 2026-12-22: a mop run after 09:00 left the floor wet, which
+  points at do-not-disturb rather than hardware (TODO.md, "Dry mop").
+  Next: fix the offset or the quiet hours.

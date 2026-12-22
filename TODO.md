@@ -15,8 +15,13 @@
   the skew was 0 as predicted: the robot ignores DST or holds a fixed
   UTC+1, and the house timezone is fine.  Fix the offset before
   2027-03-28, when the skew returns.
-* **Dry mop**, even at water 3: a mop run after 09:00 tells DND from
-  hardware (pump, filter, pads; `rag_time` reads 0).
+* **Dry mop**, even at water 3: the quiet hours are the likely cause,
+  not yet proved.  A mop run at 13:00 CET on 2026-12-22, outside them,
+  left the hall floor wet (seen by a human); the morning runs that were
+  dry were all inside them.  Not ruled out: hardware (pump, filter,
+  pads; `rag_time` reads 0).  A mop run inside the quiet hours that
+  comes out dry, or a wet one after fixing the offset or the hours,
+  would settle it.
 * **The app shows the robot offline** since the egress was closed, and
   still with it open again.  Find out what brings it back (robot
   restart? re-pair?), and whether the app ever talks to it locally.
@@ -115,10 +120,19 @@
   false`, or a stop before the run, and see if it vacuums.  (`getMopState`
   is now read on every poll while cleaning, so a short vacuum pass is no
   longer missed.)
-* **The kitchen doorstep** is lost in both directions: check for
-  obstacles, or a ramp; a no-go line in front of the living room keeps the
-  planner out of it when the living room is not in the run.  (The
-  22:47 log has it "cleaning" all through 22:38-22:54, relocating once
+* **The kitchen doorstep** cost minutes in both passes on 2026-12-22:
+  the robot sat at it (x 4690–4860, y 1010–1390, its room flipping
+  between hall and kjøkken) 12:46–12:48 and 12:50–12:52 CET vacuuming,
+  and 13:04–13:10 mopping, coverage standing still; a human saw it run
+  at the wall beside the opening going into the kitchen, while the way
+  out was easy.  Its position was right.  Ideas:
+  - make the doorstep a thin room of its own, never cleaned but
+    passable;
+  - a ramp;
+  - a no-go line in front of the living room, to keep the planner out
+    of it when the living room is not in the run.
+
+  (The 2026-09-26 22:47 log has it "cleaning" all through 22:38-22:54, relocating once
   for 20 s, which is a flag beside the status: the `no_progress` warning
   would have fired, and a test pins that.)
 * **Own-start test:** nothing covers a run the robot started itself
@@ -147,9 +161,14 @@ that run ended as "going home" for 45 s, then standby, at 100 %.  To try:
 
 ## From the runs of 2026-12-16
 
-* **Two runs and the check per room** (design.md §9) are untried on the
-  robot: are all rooms vacuumed when that is all the run does, and do the
-  limits (25, 50 and 70 %) fit?  Also untried: `cistern` 3 and
+* **Two runs and the check per room** (design.md §9): on 2026-12-22
+  hall + kitchen, "vacuum then mop" sent as two runs (`split_passes`),
+  had both rooms vacuumed and then mopped.  Vacuumed: hall 2.9 of
+  3.4 m², kitchen 3.9 of 5.6; mopped: 2.9 and 4.2.  So two runs work.
+  Hypothesis, not yet proved: the kitchen doorstep, rather than the
+  firmware, cost the second room in the single run of 2026-12-16 (the
+  tracks of that run could show it).  Whether the limits (25, 50 and
+  70 %) fit needs more runs.  Also untried: `cistern` 3 and
   `clean_number` 2 (thorough).
 * **The doorstep to the outer hall** (hall → outer hall; the way back is
   easy) is passed only with luck or a push, with the mop even less.  It
