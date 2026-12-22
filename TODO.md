@@ -35,11 +35,10 @@
   it), "room done" on a carry-out question (stops it at the doorstep,
   then waits for it to be carried to the base; does it head
   home by itself after the stop?  Lifting it and putting it down first
-  answers "done" instead).  Watch the first real use.  Most of this
-  (the carry resume, "room done", asking when lifted into standby) is on
-  branch `fix/api-error-handling`, held unpushed for this trial: it has
-  to be rebased onto main and pushed before it can be deployed and
-  tried; a bad deploy is undone by pinning the previous rev.
+  answers "done" instead).  Watch the first real use.  The carry
+  resume, "room done" and asking when lifted into standby are on main
+  now; deploy main to try them.  A bad deploy is undone by pinning the
+  previous rev.
 * **The laptop CLI reaches broxbox06 only through an ssh tunnel**:
   `DaemonClient` has no basic auth for the nginx front.
 
