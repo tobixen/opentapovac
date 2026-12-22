@@ -35,7 +35,11 @@
   it), "room done" on a carry-out question (stops it at the doorstep,
   then waits for it to be carried to the base; does it head
   home by itself after the stop?  Lifting it and putting it down first
-  answers "done" instead).  Watch the first real use.
+  answers "done" instead).  Watch the first real use.  Most of this
+  (the carry resume, "room done", asking when lifted into standby) is on
+  branch `fix/api-error-handling`, held unpushed for this trial: it has
+  to be rebased onto main and pushed before it can be deployed and
+  tried; a bad deploy is undone by pinning the previous rev.
 * **The laptop CLI reaches broxbox06 only through an ssh tunnel**:
   `DaemonClient` has no basic auth for the nginx front.
 
@@ -137,6 +141,9 @@
   - clean rectangles (`area` zones in `runCleanTask`) that leave the
     doorways out (untried protocol);
   - a ramp;
+  - not a no-go zone over the doorway set while it cleans a room:
+    untried mid-run, the route is likely fixed at the start, and with
+    the base in the kitchen a zone left behind locks it out;
   - a no-go line in front of the living room, to keep the planner out
     of it when the living room is not in the run.
 

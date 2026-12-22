@@ -9,8 +9,10 @@ pixels below it (the funnel into the door frame, rows 94–97) become a new room
 named "doorstep kitchen".  A bigger N gives a deeper strip.  `--undo` merges the
 strip back into the kitchen (the merged room keeps the kitchen's id).
 
+Runs where the robot is reachable: on the daemon's host, through
+`docs/scripts/run-on-host.sh HOST docs/scripts/split-doorstep-kitchen.py ARG...`.
 Dry run unless --send.  The robot must be idle (drying the mop counts).  Saves the map before any change
-next to the working directory (doorstep-backup-*.json).  If the kitchen does not
+in the working directory (doorstep-backup-*.json).  If the kitchen does not
 keep id 1 after the split (ids came out swapped on 2026-09-24, protocol.md,
 "setAutoAreaData"), it merges the two parts back at once: room ids feed the
 presets and the per-room figures.  Written for this house's map (2026-12-22).
@@ -31,7 +33,7 @@ from opentapovac.robot import KasaRobot, RobotError
 
 KITCHEN, HALL = 1, 5
 NAME = "doorstep kitchen"
-X0, X1 = 4250, 5450  # across the kitchen at rows 94–100, both ends in its walls (cols 110 and 132)
+X0, X1 = 4250, 5450  # across the kitchen at rows 94–100, both ends in its walls (cols 110 and 134)
 KITCHEN_PX = (118, 104)  # (col, row): surely kitchen, whatever the row
 HALL_PX = (118, 88)  # surely hall
 STRIP_PX = (118, 94)  # in the funnel, below any --row
@@ -52,7 +54,7 @@ def room_entries(md):
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--row", type=int, default=98, help="split at the bottom edge of this map row (95–107)")
+    ap.add_argument("--row", type=int, default=98, help="split at the bottom edge of this map row (95–104)")
     ap.add_argument(
         "--probe",
         type=int,
@@ -64,8 +66,10 @@ async def main():
     ap.add_argument("--credentials", help="Tapo credentials YAML (user:, pass:), else the config's")
     args = ap.parse_args()
     last = args.probe if args.probe is not None else args.row
-    if not 95 <= args.row <= last <= 107:  # from row 108 the kitchen reaches past the line's left end
-        raise SystemExit("--row, --probe: 95–107 (the doorway funnel is rows 94–97, the kitchen widens from 98)")
+    # Not past 104: a deeper line puts KITCHEN_PX in the strip, and the split
+    # would look as if it changed nothing.
+    if not 95 <= args.row <= last <= 104:
+        raise SystemExit("--row, --probe: 95–104 (the doorway funnel is rows 94–97, the kitchen widens from 98)")
 
     c = load_config()
     if args.credentials:
@@ -133,7 +137,7 @@ async def main():
         kitchen, strip = at(md, KITCHEN_PX), at(md, STRIP_PX)
         print("after split: kitchen side", kitchen, "strip side", strip, counts(md))
         if kitchen == strip:
-            raise SystemExit("the split changed nothing: the firmware may refuse a strip this small, or the locked map")
+            raise SystemExit("the split changed nothing")
         if kitchen != KITCHEN:
             print("ids came out swapped: merging back, kitchen first")
             print("merge ->", await merge(robot, map_id, strip, kitchen))
@@ -192,10 +196,12 @@ async def probe(robot, map_id, md, first, last, send):
             continue
         md2 = await robot.query("getMapData", {"map_id": map_id, "type": 0})
         kitchen, strip = at(md2, KITCHEN_PX), at(md2, STRIP_PX)
+        if kitchen == strip:
+            print("no change")
+            continue
         print("taken: kitchen side", kitchen, "strip side", strip, counts(md2))
-        if kitchen != strip:
-            keep, other = (KITCHEN, strip) if kitchen == KITCHEN else (strip, kitchen)
-            print("merging back ->", await merge(robot, map_id, keep, other))
+        keep, other = (KITCHEN, strip) if kitchen == KITCHEN else (strip, kitchen)
+        print("merging back ->", await merge(robot, map_id, keep, other))
         md3 = await robot.query("getMapData", {"map_id": map_id, "type": 0})
         after = counts(md3)
         print("after merge", after, "OK" if after == before else f"NOT AS BEFORE ({before}): fix by hand")
