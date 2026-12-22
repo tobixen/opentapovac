@@ -162,6 +162,20 @@ Observed behaviour, moving the border between rooms 5 and 2 by one pixel:
 Lay the split line on a pixel edge (`origin + k × 50`); a line through the
 middle of a pixel column is ambiguous.
 
+Split limits, probed on 2026-12-22 (`docs/scripts/split-doorstep-kitchen.py
+--probe`), splitting a strip off the kitchen at the hall doorway:
+
+* **A piece under about 0.3 m² is refused** with error **-3017** (kasa:
+  `INTERNAL_UNKNOWN_ERROR`; the app says "Area divided is too small").
+  109 pixels (0.27 m²) was refused, 128 (0.32 m²) was taken.  Every split
+  must leave both pieces above it, so no sequence of splits and merges
+  gets a smaller room.
+* **A locked map can be split** (`map_locked` 1 throughout).
+* The split kept the kitchen's id (1) and gave the strip the next free
+  id (8); merging back with the kitchen as `pixel2` gave id 1 again.
+* Merge and split are the only room edits the app knows; walls are
+  never room pixels, so no edit moves a room into them.
+
 ### Map backup/restore — *from app*
 
 `mapBackup`, `mapRecovery` (`RESTORE_MAP`), `getMapBRProcess`,

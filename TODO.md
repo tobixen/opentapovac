@@ -131,7 +131,11 @@
   at the wall beside the opening going into the kitchen, while the way
   out was easy.  Its position was right.  Ideas:
   - make the doorstep a thin room of its own, never cleaned but
-    passable;
+    passable: a room needs at least about 0.3 m², 40 cm into the
+    kitchen where the doorway is 20 cm deep (protocol.md, split
+    limits), so 20 cm of kitchen floor would go uncleaned;
+  - clean rectangles (`area` zones in `runCleanTask`) that leave the
+    doorways out (untried protocol);
   - a ramp;
   - a no-go line in front of the living room, to keep the planner out
     of it when the living room is not in the run.
