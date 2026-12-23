@@ -65,20 +65,31 @@ def joined(a: Sequence[Any], b: Sequence[Any]) -> bool:
     return TRACK_BREAK not in (tuple(a[:2]), tuple(b[:2])) and math.dist(a[:2], b[:2]) <= MAX_STEP
 
 
-def drop_lost(pts: Sequence[Any]) -> list[Any]:
+def dock_position(map_data: dict[str, Any] | None) -> tuple[int, int] | None:
+    """The base's place (mm); None on a map without it, which has no `real_charge_coor`."""
+    xy = (map_data or {}).get("real_charge_coor")
+    return (xy[0], xy[1]) if xy else None
+
+
+def drop_lost(pts: Sequence[Any], dock: tuple[int, int] | None = None) -> list[Any]:
     """`pts`, with the points recorded before the robot found itself on the map made sub-path markers.
 
     After a marker the robot may count from (0, 0) until it knows where it
     is, then jump to its place (2026-09-26: twice in a run, 4-5 m, through
     walls and outside the house).  A sub-path starting near (0, 0) is lost
-    up to its first jump; without a jump it is kept (a dock at (0, 0)).
+    up to its first jump; without a jump it is kept.  The first sub-path is
+    kept also when it starts at the base (`dock`): a run from a base at (0, 0).
+    A later one there is not told from a lost robot, and dropped.
     """
     out = list(pts)
     start = 0
+    first = True
     for i in range(len(pts) + 1):
         if i < len(pts) and tuple(pts[i][:2]) != TRACK_BREAK:
             continue
-        if start < i and math.hypot(*pts[start][:2]) <= LOST_RADIUS:
+        from_dock = first and start < i and dock is not None and math.dist(pts[start][:2], dock) <= LOST_RADIUS
+        first = first and start == i
+        if start < i and not from_dock and math.hypot(*pts[start][:2]) <= LOST_RADIUS:
             for j in range(start + 1, i):
                 if math.dist(pts[j - 1][:2], pts[j][:2]) > MAX_STEP:
                     out[start:j] = [TRACK_BREAK] * (j - start)
@@ -242,7 +253,8 @@ def render(
     segments: list[Any] = list(tracks or [])
     if path_data:
         segments.append(track_points(path_data))
-    for pts in map(drop_lost, segments):
+    dock = dock_position(d)
+    for pts in (drop_lost(s, dock) for s in segments):
         for a, b in zip(pts, pts[1:], strict=False):
             if not joined(a, b):
                 continue

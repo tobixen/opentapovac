@@ -568,9 +568,10 @@ class Engine:
         if self._map is None or self.track is None or self._track_behind or self._run_blind:
             return None
         try:
-            if not self.track.lines(self._run_since, {"vac", "mop"}, own=True):
+            dock = mapimg.dock_position(self._map)
+            if not self.track.lines(self._run_since, {"vac", "mop"}, own=True, dock=dock):
                 return None
-            lines = self.track.lines(self._run_since, {kind}, own=True)
+            lines = self.track.lines(self._run_since, {kind}, own=True, dock=dock)
             return await asyncio.to_thread(room_areas, self._map, lines, kind)
         except Exception:  # noqa: BLE001 — bookkeeping on reverse-engineered replies must not end a job
             _LOGGER.debug("coverage", exc_info=True)
@@ -592,7 +593,7 @@ class Engine:
                 self._emit("info", "no track to tell what was covered of each room", "rooms_unchecked", job)
                 return True
             if kind == "mop" and any(s.mode == "vac_then_mop" for _, s in items):
-                if not self.track.lines(self._run_since, {"mop"}, own=True):
+                if not self.track.lines(self._run_since, {"mop"}, own=True, dock=mapimg.dock_position(self._map)):
                     continue  # the monitor sees to it: it knows whether the mop was read all along
             missed = [(r, s) for r, s in items if r.id in areas and areas[r.id].share < self.config.missed_below]
             back = [(r, dataclasses.replace(s, mode="mop") if s.mode == "vac_then_mop" else s) for r, s in missed]
@@ -1894,10 +1895,11 @@ class Engine:
         map_id = self.map_id if map_id is None else map_id
         m = self.book.get(map_id)
         since = time.time() - max_age if max_age else 0
-        tracks = [line for t in self.recent_tracks(max_age, map_id) for line in t.lines(since, show)]
+        dock = mapimg.dock_position(md)
+        tracks = [line for t in self.recent_tracks(max_age, map_id) for line in t.lines(since, show, dock=dock)]
         if not max_age and not any(self.config.tracks_dir.glob("*.json")):
             with contextlib.suppress(RobotError):
                 own = mapimg.track_points(await self.robot.path_data())
-                tracks = Track(None, [{"points": own}]).lines(0, show)
+                tracks = Track(None, [{"points": own}]).lines(0, show, dock=dock)
         names = {r.id: r.label for r in (m.rooms if m else self.rooms)}
         return mapimg.png_bytes(md, names=names, tracks=tracks)

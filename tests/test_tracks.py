@@ -1,7 +1,8 @@
 import os
 
+from opentapovac.mapimg import dock_position
 from opentapovac.tracks import CleanRecords, Track, describe_record
-from tests.conftest import FakeRobot, record
+from tests.conftest import FakeRobot, make_map, record
 
 HEADER = (1, 0)
 
@@ -139,6 +140,33 @@ def test_track_lines_near_the_origin_kept_without_a_jump():
     pts = [[1, 0], [-35, -36], [-71, -68], [-111, -104]]
     t = Track(None, [{"path_id": 7, "n": 5, "points": pts, "marks": [[0, 1000, "vac"]]}])
     assert xy(t.lines()) == [[(-35, -36), (-71, -68), (-111, -104)]]
+
+
+def test_track_lines_from_a_dock_at_the_origin_survive_a_carry():
+    """A run from a dock at (0, 0), then a carry: its points up to the carry are real."""
+    pts = [[1, 0], [-35, -36], [-71, -68], [4272, 2553], [4292, 2505]]
+    t = Track(None, [{"path_id": 7, "n": 6, "points": pts, "marks": [[0, 1000, "vac"]]}])
+    lost = [[(4272, 2553), (4292, 2505)]]
+    kept = [[(-35, -36), (-71, -68)], *lost]
+    assert xy(t.lines(dock=(0, 0))) == kept
+    assert xy(t.lines(dock=(20, 20))) == kept
+    assert xy(t.lines(dock=(4167, 3651))) == lost
+    assert xy(t.lines(dock=None)) == lost
+
+
+def test_track_lines_after_a_carry_are_lost_also_with_the_dock_at_the_origin():
+    """Only the first sub-path is a run from the base; after a marker the robot may count from (0, 0)."""
+    pts = [[10, 10], [60, 60], [1, 0], [-35, -36], [-71, -68], [4272, 2553], [4292, 2505]]
+    t = Track(None, [{"path_id": 7, "n": 7, "points": pts, "marks": [[0, 1000, "vac"]]}])
+    assert xy(t.lines(dock=(0, 0))) == [[(10, 10), (60, 60)], [(4272, 2553), (4292, 2505)]]
+
+
+def test_dock_of_a_map():
+    """A map without the base has no `real_charge_coor` (2026-12-16); [0, 0, 0] is a base at (0, 0)."""
+    assert dock_position(make_map(real_charge_coor=[4167, 3651, 90])) == (4167, 3651)
+    assert dock_position(make_map(real_charge_coor=[0, 0, 0])) == (0, 0)
+    assert dock_position(make_map(real_charge_coor=None)) is None
+    assert dock_position(None) is None
 
 
 def test_track_lines_break_at_a_jump():

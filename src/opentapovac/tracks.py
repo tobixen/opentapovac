@@ -68,7 +68,11 @@ class Track:
         self.old = (d.get("path_id"), track_points(d) if d.get("point_counts") else [])
 
     def lines(
-        self, since: float = 0, show: Collection[str] = KINDS, own: bool = False
+        self,
+        since: float = 0,
+        show: Collection[str] = KINDS,
+        own: bool = False,
+        dock: tuple[int, int] | None = None,
     ) -> list[list[tuple[int, int, str | None]]]:
         """The points newer than `since` of the kinds in `show`, as polylines of (x, y, kind).
 
@@ -77,6 +81,7 @@ class Track:
         The robot's sub-path marker and a jump end a line; the points before the
         robot found itself on the map are left out (`mapimg.drop_lost`).
         `own`: without the points from before this track (`note_old`).
+        `dock`: where the base is on the track's map (`mapimg.dock_position`).
         """
         out: list[list[tuple[int, int, str | None]]] = []
         for n, s in enumerate(self.segments):
@@ -88,7 +93,7 @@ class Track:
             line: list[tuple[int, int, str | None]] = []
             prev = None
             m = 0
-            for i, (x, y) in enumerate(drop_lost(s["points"])):
+            for i, (x, y) in enumerate(drop_lost(s["points"], dock)):
                 while m + 1 < len(marks) and marks[m + 1][0] <= i:
                     m += 1
                 if i < skip:
