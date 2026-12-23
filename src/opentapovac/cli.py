@@ -26,8 +26,8 @@ from typing import Any
 import argcomplete
 
 from . import __version__, mapimg
-from .client import DaemonClient, DaemonError
-from .config import Config, load_config, load_credentials
+from .client import DaemonClient, DaemonError, NoDaemon, same_origin
+from .config import Config, load_config, load_credentials, load_daemon_credentials
 from .engine import MAP_MAX_AGE, AnswerError, Engine, JobRequest, PlanError
 from .events import EventLog, format_record
 from .maps import MapBook
@@ -162,6 +162,8 @@ async def local_engine(config: Config, verbose_events: bool = True):
         user, password = load_credentials(config)
     except FileNotFoundError:
         raise CliError(f"no credentials: {config.credentials} or $KASA_USERNAME/$KASA_PASSWORD") from None
+    except (OSError, ValueError) as e:
+        raise CliError(f"no Tapo credentials: {e}") from None
     with engine_lock(config):
         events = EventLog(config.events_file, config.timezone)
         if verbose_events:
@@ -485,20 +487,41 @@ def render_map(args: argparse.Namespace) -> int:
     return 0
 
 
+def daemon_client(config: Config) -> DaemonClient:
+    try:
+        return DaemonClient(config.daemon_url, auth=load_daemon_credentials(config))
+    except FileNotFoundError:
+        raise CliError(f"no daemon credentials: {config.daemon_credentials}") from None
+    except (OSError, ValueError) as e:
+        raise CliError(str(e)) from None
+
+
+async def daemon_answers(args: argparse.Namespace, config: Config, dc: DaemonClient) -> bool:
+    """Whether to go through the daemon.  One elsewhere that does not answer is an error: the lock
+    file is per host, so an engine here could run beside the daemon's; --no-daemon insists."""
+    try:
+        await dc.ping()
+    except NoDaemon as e:
+        if config.daemon_is_local or args.no_daemon:
+            return False
+        raise CliError(f"{e}; --no-daemon talks to the robot from here, if no daemon runs there") from None
+    return True
+
+
 async def amain(args: argparse.Namespace, config: Config) -> int:
     if args.command == "serve":
         # the daemon is its own engine; refuse to start a second one
-        dc = DaemonClient(config.daemon_url)
+        dc = daemon_client(config)
         try:
-            if await dc.ping():
+            if await daemon_answers(args, config, dc):
                 raise CliError(f"a daemon already answers at {config.daemon_url}")
         finally:
             await dc.close()
         return await standalone(args, config)
     if not args.no_daemon:
-        dc = DaemonClient(config.daemon_url)
+        dc = daemon_client(config)
         try:
-            if await dc.ping():
+            if await daemon_answers(args, config, dc):
                 return await via_daemon(args, config, dc)
         finally:
             await dc.close()
@@ -516,6 +539,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.host:
         config.host = args.host
     if args.daemon:
+        if not same_origin(args.daemon, config.daemon_url):
+            config.daemon_credentials = None  # they are for the configured daemon
         config.daemon_url = args.daemon
     if args.command == "log" and not args.follow:
         for rec in EventLog(config.events_file, config.timezone).recent(args.n):

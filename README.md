@@ -233,6 +233,19 @@ config: the daemon answers only to localhost and the names listed there,
 and takes POSTs only as JSON from its own origin, so other web pages can't
 drive the robot through your browser.
 
+The CLI on another machine goes through the same proxy.  In its config:
+
+```yaml
+daemon_url: https://vacuum.example.com
+daemon_credentials: ~/.config/opentapovac/daemon.yaml   # user: / pass:, mode 0600
+```
+
+The password is sent to that URL only (not to another `--daemon`), over
+https, or plain http to localhost for a tunnel.  When a daemon on another
+machine refuses the login or does not answer, that is an error: the CLI
+does not go on to talk to the robot by itself then.  `--no-daemon` makes
+it do so.
+
 The log names who sent each command: the proxy's basic-auth user (so give
 each person a login of their own; it is trusted only from a basic-auth
 proxy), the address and the browser.  The address is the proxy's

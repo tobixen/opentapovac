@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -44,6 +45,8 @@ class Config:
     #: host names the web page is reached by, besides localhost and `listen` (a reverse proxy's name)
     allowed_hosts: list[str] = field(default_factory=list)
     daemon_url: str | None = None
+    #: a YAML file with `user:` and `pass:` for the reverse proxy in front of a daemon elsewhere
+    daemon_credentials: Path | None = None
     cache_dir: Path = Path("~/.cache/opentapovac").expanduser()
     state_dir: Path = Path("~/.local/state/opentapovac").expanduser()
     #: seconds between polls while a job runs
@@ -94,6 +97,13 @@ class Config:
             self.daemon_url = f"http://{host}:{port}"
 
     @property
+    def daemon_is_local(self) -> bool:
+        """Whether `daemon_url` is on this host, where the lock file keeps a second engine from starting."""
+        host = urlsplit(self.daemon_url or "").hostname
+        listen = urlsplit(f"//{self.listen}").hostname
+        return host is not None and host in ("localhost", "127.0.0.1", "::1", listen)
+
+    @property
     def events_file(self) -> Path:
         return self.state_dir / "events.jsonl"
 
@@ -140,6 +150,8 @@ class Config:
         for key in ("cache_dir", "state_dir"):
             if key in d:
                 kw[key] = Path(d.pop(key)).expanduser()
+        if creds := d.pop("daemon_credentials", None):
+            kw["daemon_credentials"] = Path(creds).expanduser()
         monitor = d.pop("monitor", None) or {}
         kw.update(monitor)
         waypoints = d.pop("waypoints", None) or {}
@@ -194,5 +206,23 @@ def load_credentials(config: Config) -> tuple[str, str]:
     user, password = os.environ.get("KASA_USERNAME"), os.environ.get("KASA_PASSWORD")
     if user and password:
         return user, password
-    d = yaml.safe_load(config.credentials.read_text())
-    return d["user"], d["pass"]
+    return _read_login(config.credentials)
+
+
+def load_daemon_credentials(config: Config) -> tuple[str, str] | None:
+    """The (user, password) the CLI logs in to the daemon's reverse proxy with; None: no login."""
+    if config.daemon_credentials is None:
+        return None
+    return _read_login(config.daemon_credentials)
+
+
+def _read_login(path: Path) -> tuple[str, str]:
+    """`user:` and `pass:` of a YAML file, as written there: BaseLoader does not read 0123 as 83 or yes as True."""
+    try:
+        d = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+    except yaml.YAMLError:  # its message quotes the line, with the password
+        raise ValueError(f"{path} is not valid YAML; put quotes around the password") from None
+    login = (d.get("user"), d.get("pass")) if isinstance(d, dict) else ()
+    if len(login) != 2 or not all(isinstance(v, str) and v for v in login):
+        raise ValueError(f"{path} must have `user:` and `pass:`")
+    return login

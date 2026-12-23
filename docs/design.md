@@ -240,6 +240,11 @@ waypoints: {home_route: [hall, kjøkken]}     # lost on the way home: via these,
 human_wait_timeout: 15m
 ```
 
+On another machine the config has `daemon_url`, and `daemon_credentials`:
+a file with the `user:` and `pass:` of the proxy's basic auth.  As the
+engine lock is per host, the CLI there never starts an engine of its own
+without `--no-daemon`.
+
 ## 8. Testing
 
 As in the old spec: pytest, tests before code.  Fixtures: the recorded

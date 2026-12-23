@@ -2,6 +2,8 @@ import pytest
 
 from opentapovac import __version__
 from opentapovac.cli import build_parser, main, request_from_args
+from opentapovac.client import NoDaemon
+from opentapovac.config import Config, load_config, load_daemon_credentials
 
 
 def parse(*argv):
@@ -206,3 +208,144 @@ def test_print_status_quiet_hours_ahead(capsys):
     out = capsys.readouterr().out
     assert "robot clock" not in out
     assert "quiet hours: 22:00–08:00 — in 45 min\n" in out
+
+
+def test_daemon_credentials(tmp_path, capsys):
+    creds = tmp_path / "daemon.yaml"
+    cfg = tmp_path / "config.yaml"
+    base = f"state_dir: {tmp_path}\ncache_dir: {tmp_path}\ndaemon_credentials: {creds}\n"
+    cfg.write_text(base + "daemon_url: https://vacuum.example.com\n")
+    assert main(["--config", str(cfg), "status"]) == 2
+    assert f"no daemon credentials: {creds}" in capsys.readouterr().err
+    creds.write_text("user: ann\n")
+    assert main(["--config", str(cfg), "status"]) == 2
+    assert "`user:` and `pass:`" in capsys.readouterr().err
+    creds.write_text("user: ann\npass: 1234\n")
+    config = load_config(cfg)
+    assert load_daemon_credentials(config) == ("ann", "1234")
+    cfg.write_text(base + "daemon_url: http://vacuum.example.com\n")
+    assert main(["--config", str(cfg), "status"]) == 2
+    err = capsys.readouterr().err
+    assert "https" in err
+    assert "1234" not in err
+
+
+def test_no_daemon_credentials_by_default():
+    assert load_daemon_credentials(Config()) is None
+
+
+@pytest.fixture
+def remote(tmp_path):
+    """A config with a login for a daemon elsewhere, and a robot the CLI could drive itself."""
+    creds = tmp_path / "daemon.yaml"
+    creds.write_text("user: ann\npass: s3cret\n")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"state_dir: {tmp_path}\ncache_dir: {tmp_path}\ndaemon_credentials: {creds}\n"
+        "daemon_url: https://vacuum.example.com\nrobot: {host: robot.invalid}\n"
+    )
+    return cfg, creds
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """The commands that got an engine of their own."""
+    out = []
+
+    async def standalone(args, config):
+        out.append(args.command)
+        return 0
+
+    monkeypatch.setattr("opentapovac.cli.standalone", standalone)
+    return out
+
+
+@pytest.fixture
+def pinged(monkeypatch):
+    """The clients made; each finds no daemon."""
+    out = []
+
+    async def ping(self):
+        out.append(self)
+        raise NoDaemon("no answer")
+
+    monkeypatch.setattr("opentapovac.client.DaemonClient.ping", ping)
+    return out
+
+
+@pytest.mark.parametrize("command", ["status", "serve"])
+def test_no_second_engine_when_a_daemon_elsewhere_does_not_answer(remote, started, pinged, capsys, command):
+    """It may be there all the same, behind a proxy that says 502."""
+    cfg, _ = remote
+    assert main(["--config", str(cfg), command]) == 2
+    err = capsys.readouterr().err
+    assert "no answer" in err
+    assert "--no-daemon" in err
+    assert started == []
+    assert main(["--config", str(cfg), "--no-daemon", command]) == 0
+    assert started == [command]
+
+
+@pytest.mark.parametrize(
+    "conf",
+    ["", "daemon_url: http://localhost:9", "listen: 10.0.0.5:8765", "listen: 0.0.0.0:8765"],
+)
+def test_own_engine_when_no_daemon_answers_on_this_host(tmp_path, started, pinged, conf):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"state_dir: {tmp_path}\ncache_dir: {tmp_path}\n{conf}\n")
+    assert main(["--config", str(cfg), "status"]) == 0
+    assert started == ["status"]
+
+
+def test_password_goes_to_the_configured_daemon_only(remote, started, pinged):
+    cfg, _ = remote
+    for url in ("https://other.example.com", "http://vacuum.example.com:8765", "http://192.168.0.7:8765"):
+        assert main(["--config", str(cfg), "--daemon", url, "status"]) == 2
+    assert [dc._auth for dc in pinged] == [{}, {}, {}]
+    for url in ("https://vacuum.example.com/", "https://VACUUM.example.com:443"):
+        main(["--config", str(cfg), "--daemon", url, "status"])
+    assert all(dc._auth for dc in pinged[3:])
+    assert len(pinged) == 5
+
+
+@pytest.mark.parametrize("line", ["pass: @s3cret", "pass: %s3cret", "pass: s3: cret"])
+def test_a_broken_credentials_file_does_not_show_the_password(remote, capsys, line):
+    cfg, creds = remote
+    creds.write_text(f"user: ann\n{line}\n")
+    assert main(["--config", str(cfg), "status"]) == 2
+    err = capsys.readouterr().err
+    assert str(creds) in err
+    assert "quote" in err
+    assert "cret" not in err
+
+
+def test_unreadable_daemon_credentials(remote, tmp_path, capsys):
+    cfg, creds = remote
+    creds.unlink()
+    creds.mkdir()  # an OSError for root too, unlike mode 000
+    assert main(["--config", str(cfg), "status"]) == 2
+    assert str(creds) in capsys.readouterr().err
+
+
+def test_a_login_in_the_url_is_refused(remote, capsys):
+    cfg, _ = remote
+    for url in ("http://bob:pw123@vacuum.example.com", "https://bob:pw123@vacuum.example.com"):
+        assert main(["--config", str(cfg), "--daemon", url, "status"]) == 2
+        err = capsys.readouterr().err
+        assert "daemon_credentials" in err
+        assert "pw123" not in err
+
+
+def test_a_broken_tapo_credentials_file_does_not_show_the_password(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("KASA_USERNAME", raising=False)
+    monkeypatch.delenv("KASA_PASSWORD", raising=False)
+    creds = tmp_path / "tapo.yaml"
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"state_dir: {tmp_path}\ncache_dir: {tmp_path}\nrobot: {{host: robot.invalid, credentials: {creds}}}\n"
+    )
+    creds.write_text("user: ann\npass: @s3cret\n")
+    assert main(["--config", str(cfg), "--no-daemon", "status"]) == 2
+    err = capsys.readouterr().err
+    assert str(creds) in err
+    assert "cret" not in err

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from opentapovac.config import Config, load_config, load_credentials
+from opentapovac.config import Config, load_config, load_credentials, load_daemon_credentials
 
 
 def test_defaults():
@@ -38,6 +38,17 @@ def test_credentials_file(tmp_path, monkeypatch):
     f = tmp_path / "credentials.yaml"
     f.write_text("user: a@b\npass: secret\n")
     assert load_credentials(Config.from_dict({"robot": {"credentials": str(f)}})) == ("a@b", "secret")
+
+
+@pytest.mark.parametrize("password", ["0123", "yes", "1e3", "2026-12-23", "null"])
+def test_unquoted_passwords_are_kept_as_written(tmp_path, monkeypatch, password):
+    """YAML reads 0123 as 83 and yes as True."""
+    monkeypatch.delenv("KASA_USERNAME", raising=False)
+    monkeypatch.delenv("KASA_PASSWORD", raising=False)
+    f = tmp_path / "credentials.yaml"
+    f.write_text(f"user: ann\npass: {password}\n")
+    assert load_credentials(Config(credentials=f)) == ("ann", password)
+    assert load_daemon_credentials(Config(daemon_credentials=f)) == ("ann", password)
 
 
 def test_credentials_env(monkeypatch):

@@ -43,9 +43,16 @@ and this project should adhere to [Semantic Versioning](https://semver.org/spec/
   the run is sent at once to a robot in standby, also one that was
   lifted (err 4) and would otherwise wait for its button.  Any other
   error still waits, and so do the job's later runs and a queued job.
+* The CLI can log in to a daemon behind a reverse proxy with basic auth
+  (`daemon_credentials` in the config), so no ssh tunnel is needed.
 
 ### Changed
 
+* The CLI no longer talks to the robot by itself when the daemon refuses
+  the login (HTTP 401), or when `daemon_url` is on another machine and
+  does not answer: that is an error now, unless `--no-daemon` is given.
+* Passwords in the credentials files are read as written: `0123` and
+  `yes` need no quotes.
 * "Vacuum then mop" in several rooms is sent as two runs, as the robot
   has skipped the vacuuming in all but the first room (`split_passes`).
 * `goto ROOM`, and the rooms of the `home_route` when the robot is lost

@@ -5,10 +5,11 @@ import time
 from unittest import mock
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from opentapovac import __version__
-from opentapovac.client import DaemonClient
+from opentapovac.client import DaemonClient, DaemonError, NoDaemon
 from opentapovac.engine import Engine
 from opentapovac.rooms import RoomTable
 from opentapovac.web.server import _who, make_app
@@ -224,7 +225,7 @@ async def test_daemon_client(make_client):
     client, engine, _ = await make_client()
     dc = DaemonClient(str(client.make_url("/")))
     try:
-        assert await dc.ping()
+        await dc.ping()
         job = await dc.submit({"rooms": ["kitchen"]})
         await engine.wait()
         assert (await dc.job(job["id"]))["state"] == "done"
@@ -237,7 +238,8 @@ async def test_daemon_client(make_client):
 
 async def test_daemon_client_not_running():
     dc = DaemonClient("http://127.0.0.1:9")
-    assert not await dc.ping()
+    with pytest.raises(NoDaemon):
+        await dc.ping()
     await dc.close()
 
 
@@ -336,3 +338,120 @@ def test_who_trusts_x_real_ip_only_from_the_local_proxy():
 def test_who_with_a_broken_authorization_header():
     assert _who(_request("10.0.0.5", {"Authorization": "Basic %%%"})) == "10.0.0.5"
     assert _who(_request("10.0.0.5", {"Authorization": "Bearer abc"})) == "10.0.0.5"
+
+
+@pytest.fixture
+async def proxy():
+    """A reverse proxy that wants basic auth, as nginx answers: 401 with an HTML body."""
+    seen = []
+
+    async def handle(request):
+        seen.append(request.headers.get("Authorization"))
+        if seen[-1] != "Basic " + base64.b64encode(b"ann:s3cret").decode():
+            return web.Response(status=401, text="<html>401</html>", content_type="text/html")
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", handle)
+    server = TestServer(app)
+    await server.start_server()
+    yield str(server.make_url("/")), seen
+    await server.close()
+
+
+async def test_daemon_client_logs_in(proxy):
+    url, seen = proxy
+    dc = DaemonClient(url, auth=("ann", "s3cret"))
+    try:
+        await dc.ping()
+        assert await dc.status() == {"ok": True}
+        await dc.map_png()
+        async for _ in dc.events():
+            pass
+        assert len(seen) == 4
+        assert None not in seen
+    finally:
+        await dc.close()
+
+
+@pytest.mark.parametrize("auth", [None, ("ann", "wrong")])
+async def test_daemon_client_refused_is_an_error_and_not_a_missing_daemon(proxy, auth):
+    """Read as "no daemon", the command would start a second engine beside the daemon's."""
+    dc = DaemonClient(proxy[0], auth=auth)
+    try:
+        for call in (dc.ping, dc.status, dc.map_png):
+            with pytest.raises(DaemonError, match="daemon_credentials") as e:
+                await call()
+            assert e.value.status == 401
+            assert "wrong" not in str(e.value)
+    finally:
+        await dc.close()
+
+
+async def test_password_does_not_follow_a_redirect_to_another_host(proxy):
+    url, seen = proxy
+
+    async def away(request):
+        raise web.HTTPFound(url.replace("127.0.0.1", "localhost") + "status")
+
+    app = web.Application()
+    app.router.add_get("/status", away)
+    server = TestServer(app)
+    await server.start_server()
+    dc = DaemonClient(str(server.make_url("/")), auth=("ann", "s3cret"))
+    try:
+        with pytest.raises(DaemonError):
+            await dc.status()
+        assert seen == [None]
+    finally:
+        await dc.close()
+        await server.close()
+
+
+def test_password_is_not_sent_in_the_clear():
+    with pytest.raises(ValueError, match="https"):
+        DaemonClient("http://vacuum.example.com", auth=("ann", "s3cret"))
+
+
+@pytest.fixture
+async def broken_proxy():
+    """nginx in front of a daemon that is down or slow: an HTML page with the status in the path, or no answer."""
+
+    async def handle(request):
+        status = int(request.path.split("/")[1])
+        if not status:
+            await asyncio.sleep(10)
+        return web.Response(status=status, text="<html>oops</html>", content_type="text/html")
+
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", handle)
+    server = TestServer(app)
+    await server.start_server()
+    yield str(server.make_url("/"))
+    await server.close()
+
+
+@pytest.mark.parametrize("status", [200, 403, 502])
+async def test_html_from_the_proxy_is_an_error_with_the_status(broken_proxy, status):
+    dc = DaemonClient(f"{broken_proxy}{status}")
+    try:
+        with pytest.raises(NoDaemon, match=str(status)):
+            await dc.ping()
+        calls = [dc.status] if status == 200 else [dc.status, dc.map_png, lambda: anext(dc.events())]
+        for call in calls:
+            with pytest.raises(DaemonError, match=str(status)) as e:
+                await call()
+            assert e.value.status == status
+    finally:
+        await dc.close()
+
+
+async def test_ping_without_an_answer(broken_proxy, monkeypatch):
+    monkeypatch.setattr("opentapovac.client.PING_TIMEOUT", 0.1)
+    for url in (f"{broken_proxy}0", "http://127.0.0.1:9"):
+        dc = DaemonClient(url)
+        try:
+            with pytest.raises(NoDaemon):
+                await dc.ping()
+        finally:
+            await dc.close()

@@ -39,8 +39,6 @@
   resume, "room done" and asking when lifted into standby are on main
   now; deploy main to try them.  A bad deploy is undone by pinning the
   previous rev.
-* **The laptop CLI reaches broxbox06 only through an ssh tunnel**:
-  `DaemonClient` has no basic auth for the nginx front.
 
 ## From the pre-release review (2026-09-28)
 
